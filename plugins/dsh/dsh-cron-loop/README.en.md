@@ -51,7 +51,7 @@ flowchart LR
 
 - Node.js ≥ 22
 - pnpm ≥ 10 (`package.json` pins `pnpm@10.33.2`)
-- DSH ≥ `0.1.2-rc.1` (`@deepseek-ai/dsh`), with `dsh web` able to start the Web server
+- DSH ≥ `0.2.2-rc.1` (`@deepseek-ai/dsh`), with `dsh web` able to start the Web server
 - `~/.dsh/settings.yaml` has `agent-default-model` configured (jobs need a default model)
 
 ### Via run.sh (recommended)

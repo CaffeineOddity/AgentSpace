@@ -51,7 +51,7 @@ flowchart LR
 
 - Node.js ≥ 22
 - pnpm ≥ 10（`package.json` 已锁定 `pnpm@10.33.2`）
-- DSH ≥ `0.1.2-rc.1`（`@deepseek-ai/dsh`），已安装并可用 `dsh web` 启动 Web 服务
+- DSH ≥ `0.2.2-rc.1`（`@deepseek-ai/dsh`），已安装并可用 `dsh web` 启动 Web 服务
 - `~/.dsh/settings.yaml` 已配置 `agent-default-model`（任务执行需要默认模型）
 
 ### 用 run.sh（推荐）

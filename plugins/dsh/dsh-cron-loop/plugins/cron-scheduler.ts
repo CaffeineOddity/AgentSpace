@@ -9,11 +9,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { Agent, AgentHandle, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import '@deepseek-ai/cordis-plugin-timer' // 激活 Context.timer 类型扩展
-import '@deepseek-ai/dsh-agent-presets' // 激活 Context.agentPresets 类型扩展
+import '@deepseek-ai/dsh-agent-preset-registry' // 激活 Context.agentPresets 类型扩展
 import '@deepseek-ai/dsh-agent-default-model' // 激活 Context.agentDefaultModel 类型扩展
 import '@deepseek-ai/dsh-system-prompt' // 激活 Context.systemPrompt 类型扩展
 import { computeNextRun, matches, parseCron } from './lib/cron-core.ts'
@@ -32,26 +31,14 @@ const RUN_TIMEOUT_MS = 10 * 60_000
 /** 本插件 create/resume 得到的 handle（卸载时统一 dispose）。 */
 const handles = new Map<string, AgentHandle>()
 
-/** 每个会话的可变模型选择：换模型靠 installModelSelection 挂到 agent.ctx。
- *  键 = sessionId，value 持有目标 agent（判断是否已装）与可变 ref。agent 卸载时其 ctx 随
- *  cordis scope 一起回收，这里不显式 dispose，仅在 agent 重建时删除旧条目。 */
-const liveModelSelections = new Map<string, { agent: Agent; ref: ModelSelectionRef }>()
-
-/** 给一个 agent 应用目标模型（可变选择，下一次 step 生效）。live / resume / create 后通用：
- *  live 会话的 agent.options 固定，只能靠它换模型；resume/create 后也再挂一层，兜底 resume 不走 agentOptions 的情况。
- *  modelOverride 为空表示「用 agent 创建时模型（DSH 默认）」，清空已装覆盖即可。 */
-function applyAgentModel(agent: Agent, key: string, modelOverride?: ModelSelection): void {
-  const next = modelOverride === undefined ? undefined : { provider: modelOverride.provider, model: modelOverride.model }
-  const entry = liveModelSelections.get(key)
-  if (entry !== undefined && entry.agent === agent) {
-    entry.ref.current = next
-    return
-  }
-  if (entry !== undefined) liveModelSelections.delete(key) // agent 已重建，旧 ref 随旧 ctx 失效
-  if (next === undefined) return
-  const ref: ModelSelectionRef = { current: next, assembled: undefined }
-  installModelSelection(agent.ctx, ref)
-  liveModelSelections.set(key, { agent, ref })
+/** 给一个 agent 应用目标模型（下一次 step 生效）。live / resume / create 后通用：
+ *  live 会话的 agent.options 固定，只能靠 agent.model.select 换模型；resume/create 后
+ *  也再挂一层，兜底 resume 不走 agentOptions 换模型的情况。
+ *  0.2.2 起 `installModelSelection(ctx, ref)` 已移除，改为 `agent.model.select()`；
+ *  modelOverride 为空表示「用 agent 创建时模型（DSH 默认）」，model API 无清除方法，故不覆盖。 */
+function applyAgentModel(agent: Agent, modelOverride?: ModelSelection): void {
+  if (modelOverride === undefined) return
+  agent.model.select({ provider: modelOverride.provider, model: modelOverride.model })
 }
 
 /** 全局模型池实例（apply 时加载，调度/触发时读最新可用模型）。 */
@@ -156,8 +143,8 @@ async function ensureAgent(ctx: Context, sid: SessionId, jobId: string, cwd: str
   if (lifecycle === 'live') {
     if (live === undefined) throw new Error(`cron-scheduler: session ${sid} resolved live but agents.get returned undefined`)
     // live 会话的 agent.options 在 create/resume 时固定；按目标模型（固定模型/模型池）换模型，
-    // 否则池子/固定模型对 live 会话永不生效。用 installModelSelection 保会话不动。
-    applyAgentModel(live, String(sid), modelOverride)
+    // 否则池子/固定模型对 live 会话永不生效。用 agent.model.select 保会话不动。
+    applyAgentModel(live, modelOverride)
     return { agent: live, sessionId: String(sid) }
   }
   // 模型选择：优先用 modelOverride（模型池），否则用 agentDefaultModel。
@@ -218,7 +205,7 @@ async function ensureAgent(ctx: Context, sid: SessionId, jobId: string, cwd: str
   // 避免在 setup 回调里访问 agentCtx.agent（会触发 inject 检查）。
   applyPermission(handle.agent.session, permissionMode)
   // resume/create 后也挂一层模型选择，兜底 resume 不走 agentOptions 换模型的情况。
-  applyAgentModel(handle.agent, finalSid, modelOverride)
+  applyAgentModel(handle.agent, modelOverride)
   const previous = handles.get(key)
   handles.set(key, handle)
   if (previous !== undefined && previous !== handle) {

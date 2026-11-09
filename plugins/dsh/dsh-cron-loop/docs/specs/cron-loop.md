@@ -56,7 +56,7 @@ DSH 内置的 automation/automation 工具是「全局/会话级」定时任务�
   - 自愈：resume 抛 corrupt/seq-gap/collision 时，生成新 UUID 并 create 新会话，回写 job.sessionId。
   - create 后调 `workspaceRegistry.create(cwd)` + `workspace.attachSession(sid)`，
     让 webUI 侧边栏把会话归到正确项目分组（否则落"未分组"）。
-  - setup 阶段 `agentPresets.mount(agentCtx, 'standard')` + `installModelSelection`
+  - setup 阶段 `agentPresets.mount(agentCtx, 'standard')`
     + 按 `job.permissionMode` 写完整 preset 三元组（`permission/preset` + `sandbox/mode` +
     `approval/policy`），让 webUI 显示对应 preset 名称而非"Custom"。
     权限映射：`read-only`→sandbox=read-only,approval=ask；`workspace-write`→sandbox=workspace-write,approval=ask；
@@ -196,8 +196,8 @@ add/update 的 `activateOnSuccess` 缺省不填（成功后立即激活的另一
    按 priority 升序取第一个 `exhausted=false`；无可用模型 -> 暂停任务（`enabled=false`, `lastStatus='error'`, `error='all models exhausted'`）。
 3. 都没配：用 `agentDefaultModel.currentSelection()`。
 
-**live 会话换模型**：`ensureAgent` 的 live 分支用 `installModelSelection`（`@deepseek-ai/dsh-agent`）
-把目标模型挂成可变选择，下一次 step 生效；`agent.options` 是 create/resume 时固定的，不能直接改。
+**live 会话换模型**：`ensureAgent` 的 live 分支用 `agent.model.select`（`@deepseek-ai/dsh-agent`）
+把目标模型换成下一次 step 的持久选择；`agent.options` 是 create/resume 时固定的，不能直接改。
 这样即使会话已在内存里（live），固定模型/模型池的切换也生效——否则已在内存的会话会一直沿用旧模型。
 
 ### 检测机制（执行后扫描，非订阅）
