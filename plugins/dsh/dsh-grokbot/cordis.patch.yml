@@ -1,0 +1,17 @@
+# dsh-grokbot 的 Cordis 叠加层（bundle layer）。
+# 开发模式由 run.sh -d 以 link 加载本文件；发布时 run.sh 把入口改写成 dist 里的 JavaScript。
+#
+# 配置（均可被同名环境变量覆盖）：
+#   defaultAgentId  未指定 agentId 时使用的 agent-bot agent（id / 名字 / slug）；空 = 第一个 workspace 存在的 agent
+#   syncBeforeAsk   /ask 默认是否先同步 Grok token
+#   askTimeoutMs    /ask 等待本轮收口的默认上限（毫秒）
+#   grokAuthPath    Grok CLI 凭证路径
+#   credentialsPath DSH 凭证路径
+
+- insert:
+    - id: dsh-grokbot
+      name: ./plugins/index.ts
+      config:
+        defaultAgentId: ''
+        syncBeforeAsk: false
+        askTimeoutMs: 600000

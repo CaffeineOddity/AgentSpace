@@ -1,0 +1,20 @@
+# dsh-grokbot 模型配置模板：在目标机器的 DSH profile 里启用 Grok (xAI) 模型。
+# 用法：把下面的条目合并进 ~/.dsh/profiles/web/cordis.patch.yml（顶层是 YAML 数组）。
+# 若已有 "- id: llm-pi-ai" 条目，只把 providers.xai 合并进去，不要重复添加同 id 条目。
+# 密钥不写在这里：apiKeyEnv 指向 ~/.dsh/.credentials.yaml 的 refs.XAI_API_KEY，
+# 由 dsh-grokbot sync（或 POST /grokbot/sync）从 ~/.grok/auth.json 同步。
+
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      xai:
+        displayName: Grok
+        apiKeyEnv: XAI_API_KEY
+        models:
+          - id: grok-4.7
+            name: grok-4.7
+          - id: grok-4.6
+            name: Grok 4.6
+          - id: grok-build-0.1
+            name: Grok Build 0.1
