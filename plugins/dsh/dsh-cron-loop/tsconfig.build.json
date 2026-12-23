@@ -6,5 +6,5 @@
     "rootDir": "plugins",
     "outDir": "dist"
   },
-  "exclude": ["plugins/**/*.spec.ts"]
+  "exclude": ["plugins/**/*.spec.ts", "plugins/lib/cron-fixture.ts", "plugins/lib/fixture-job-plugin.ts"]
 }

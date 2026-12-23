@@ -67,15 +67,21 @@ function jobView(job: CronJobRecord): CronJobRecord & { nextRunAtView: string | 
 export function apply(ctx: Context): void {
   const web = ctx.webServer
   const store = () => ctx.cronLoopStore
+  const reportFailure = (res: ServerResponse, error: unknown, status = 400): void => {
+    ctx.logger.warn('cron-web: request failed: %s', error instanceof Error ? error.message : String(error))
+    if (!res.headersSent) json(res, status, { error: error instanceof Error ? error.message : String(error) })
+    else if (!res.writableEnded) res.end()
+  }
+  const action = async (res: ServerResponse, task: () => Promise<unknown>): Promise<void> => {
+    try { json(res, 200, await task()) } catch (error: unknown) { reportFailure(res, error) }
+  }
 
-  // 任务中心页面
+  // Resource 路由在路由级别使用默认 required，由当前 Connection 的 Peer 鉴权。
   web.register({
-    kind: 'exact',
-    path: '/cron',
-    handler: (_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      res.end(readFileSync(PAGE_PATH))
-    },
+    kind: 'exact', path: '/cron',
+    resource: async () => new Response(readFileSync(PAGE_PATH), {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    }),
   })
 
   // jobs 集合：GET 全量 / POST 新建
@@ -89,8 +95,7 @@ export function apply(ctx: Context): void {
         return
       }
       if (method === 'POST') {
-        void (async () => {
-          try {
+        return action(res, async () => {
             const body = JSON.parse((await readBody(req)).toString('utf8')) as {
               name?: string
               cwd?: string
@@ -116,12 +121,8 @@ export function apply(ctx: Context): void {
               activateOnSuccess: body.activateOnSuccess,
               model: body.model,
             })
-            json(res, 200, { ok: true, job: jobView(job) })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true, job: jobView(job) }
+        })
       }
       json(res, 405, { error: 'method not allowed' })
     },
@@ -139,25 +140,19 @@ export function apply(ctx: Context): void {
       // 动作子资源：/cron/api/jobs/<id>/trigger（立即执行）
       if (method === 'POST' && id.endsWith('/trigger')) {
         const jobId = id.slice(0, -'/trigger'.length)
-        void (async () => {
-          try {
+        return action(res, async () => {
             const scheduler = ctx.get('cronLoopScheduler') as CronLoopScheduler | undefined
             if (scheduler === undefined) throw new Error('cron-scheduler is not active')
             await scheduler.triggerJobNow(jobId)
-            json(res, 200, { ok: true })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true }
+        })
       }
       if (id === '' || id.includes('/')) {
         json(res, 404, { error: 'job id required' })
         return
       }
       if (method === 'PUT') {
-        void (async () => {
-          try {
+        return action(res, async () => {
             const job = store().jobs.get(id)
             if (job === undefined) throw new Error(`job ${id} not found`)
             const body = JSON.parse((await readBody(req)).toString('utf8')) as {
@@ -186,24 +181,15 @@ export function apply(ctx: Context): void {
               updatedAt: Date.now(),
             }
             await store().putJob(next)
-            json(res, 200, { ok: true, job: jobView(next) })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true, job: jobView(next) }
+        })
       }
       if (method === 'DELETE') {
-        void (async () => {
-          try {
+        return action(res, async () => {
             const removed = await store().deleteJobCascade(id)
             if (!removed) throw new Error(`job ${id} not found`)
-            json(res, 200, { ok: true })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true }
+        })
       }
       json(res, 405, { error: 'method not allowed' })
     },
@@ -221,17 +207,12 @@ export function apply(ctx: Context): void {
       // 根路径（无 runId）：GET 列表 / DELETE 清空
       if (runId === '') {
         if (method === 'DELETE') {
-          void (async () => {
-            try {
+          return action(res, async () => {
               const count = jobId !== null && jobId !== ''
                 ? await store().deleteRunsByJob(jobId)
                 : await store().deleteAllRuns()
-              json(res, 200, { ok: true, deleted: count })
-            } catch (error: unknown) {
-              json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-            }
-          })()
-          return
+              return { ok: true, deleted: count }
+          })
         }
         const limitRaw = url.searchParams.get('limit')
         const limit = limitRaw !== null && limitRaw !== '' ? Number(limitRaw) : 100
@@ -247,16 +228,11 @@ export function apply(ctx: Context): void {
         return
       }
       if (method === 'DELETE') {
-        void (async () => {
-          try {
+        return action(res, async () => {
             const removed = await store().deleteRunById(runId)
             if (!removed) throw new Error(`run ${runId} not found`)
-            json(res, 200, { ok: true })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true }
+        })
       }
       json(res, 405, { error: 'method not allowed' })
     },
@@ -269,15 +245,15 @@ export function apply(ctx: Context): void {
     handler: (req, res) => {
       const method = req.method ?? 'GET'
       if (method === 'GET') {
-        void (async () => {
-          const pool = await ModelPool.load()
-          json(res, 200, pool.snapshot() ?? { enabled: false, models: [] })
-        })()
-        return
+        return action(res, async () => {
+          try {
+            const pool = await ModelPool.load()
+            return pool.snapshot() ?? { enabled: false, models: [] }
+          } catch (error: unknown) { reportFailure(res, error, 500); throw error }
+        })
       }
       if (method === 'PUT') {
-        void (async () => {
-          try {
+        return action(res, async () => {
             const body = JSON.parse((await readBody(req)).toString('utf8')) as ModelPoolFile
             const pool = await ModelPool.load()
             const current = pool.snapshot() ?? { enabled: false, models: [] }
@@ -286,12 +262,8 @@ export function apply(ctx: Context): void {
               models: body.models ?? current.models,
             }
             await pool.update(next)
-            json(res, 200, { ok: true, pool: pool.snapshot() })
-          } catch (error: unknown) {
-            json(res, 400, { error: error instanceof Error ? error.message : String(error) })
-          }
-        })()
-        return
+            return { ok: true, pool: pool.snapshot() }
+        })
       }
       json(res, 405, { error: 'method not allowed' })
     },
@@ -306,9 +278,13 @@ export function apply(ctx: Context): void {
         json(res, 405, { error: 'method not allowed' })
         return
       }
-      void (async () => {
+      return action(res, async () => {
         try {
-          const providers = ctx.llm.listProviders()
+          const directory = new Map(ctx.llm.listProviders().map(provider => [provider.id, provider.name]))
+          for (const provider of ctx.llm.listConfigurableProviders()) {
+            if (!directory.has(provider.provider)) directory.set(provider.provider, provider.displayName)
+          }
+          const providers = [...directory].map(([id, name]) => ({ id, name }))
           const groups = await Promise.all(providers.map(async (provider) => {
             try {
               const models = await ctx.llm.listModels(provider.id)
@@ -317,21 +293,23 @@ export function apply(ctx: Context): void {
                 name: provider.name,
                 models: models.map((m) => ({ id: m.id, name: m.name })),
               }
-            } catch {
+            } catch (error: unknown) {
+              ctx.logger.warn(`cron-web: listModels(${provider.id}) failed: ${error instanceof Error ? error.message : String(error)}`)
               // 单个 provider 列举失败不影响整体目录
               return { id: provider.id, name: provider.name, models: [] }
             }
           }))
           const selection = ctx.agentDefaultModel.currentSelection()
           const hasSelection = selection.provider !== '' && selection.model !== ''
-          json(res, 200, {
+          return {
             defaultModel: hasSelection ? { provider: selection.provider, model: selection.model } : null,
             providers: groups,
-          })
+          }
         } catch (error: unknown) {
-          json(res, 500, { error: error instanceof Error ? error.message : String(error) })
+          reportFailure(res, error, 500)
+          throw error
         }
-      })()
+      })
     },
   })
 }

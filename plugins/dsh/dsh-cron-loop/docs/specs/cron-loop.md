@@ -48,19 +48,16 @@ DSH 内置的 automation/automation 工具是「全局/会话级」定时任务�
   3. 触发时该 job 已有在途执行（`inFlight`）：本次触发跳过（break，非 error），
      写一条 `status: 'break'` 的 run 记录，`lastStatus: 'break'`，等下一个 cron 触发时机。
 - 执行：`ctx.agents` create/resume，对齐 ruliu-bridge 的 `ensureAgent` 三态模型。
-  - lifecycle 判定：`agents.get(sid)` 在内存 -> live；`isPersisted`（`sessionPersistence.list`
-    扫磁盘）-> resume；都没有 -> create。
+  - lifecycle 判定：`agents.get(sid)` 在内存 -> live；`sessionPersistence.stat(sid)` 有记录 -> resume；都没有 -> create。
   - 每个任务首次执行时生成随机 UUID 作为 session id，存入 job.sessionId；之后每次复用该 id resume。
   - 归档检测：`runJob` 前检查 `workspaceRegistry.archivedSessionIds`，若 job.sessionId 已被归档
     则生成新 UUID 重建会话（对齐 ruliu-bridge 的 `resolveSessionId` 模式）。
-  - 自愈：resume 抛 corrupt/seq-gap/collision 时，生成新 UUID 并 create 新会话，回写 job.sessionId。
+  - 自愈未迁移：resume 失败直接记 error，不自动丢弃或重建会话。
   - create 后调 `workspaceRegistry.create(cwd)` + `workspace.attachSession(sid)`，
     让 webUI 侧边栏把会话归到正确项目分组（否则落"未分组"）。
-  - setup 阶段 `agentPresets.mount(agentCtx, 'standard')`
-    + 按 `job.permissionMode` 写完整 preset 三元组（`permission/preset` + `sandbox/mode` +
-    `approval/policy`），让 webUI 显示对应 preset 名称而非"Custom"。
-    权限映射：`read-only`→sandbox=read-only,approval=ask；`workspace-write`→sandbox=workspace-write,approval=ask；
-    `danger-full-access`→sandbox=danger-full-access,approval=never。
+  - setup 阶段用 `installModelSelection(agentCtx)`，并按会话已有 preset（缺省 `standard`）调用 `agentPresets.mount`。
+    每轮用 `ctx.permissionPresets.set(agent.session, job.permissionMode)` 写权限档位，由宿主的 preset 配置展开
+    `permission/preset`、`sandbox/mode`、`approval/policy`，不手写事件。
     **注意**：`read-only` 和 `workspace-write` 的 approval=ask 会弹审批，无人值守时任务会卡住，
     仅适合有人监控的场景；`danger-full-access` 的 approval=never 才适合真正无人值守。
     `agent.followup(createUserMessage(...))`，等待 idle->followup->idle 或 10 分钟安全阀超时，
@@ -138,8 +135,7 @@ add/update 的 `activateOnSuccess` 缺省不填（成功后立即激活的另一
 - 重启后：running 状态的 run 标记为 error（进程中断），调度从 next-run 重算，不补积压。
 - 会话绑定：每 job 首次执行时生成随机 UUID 作为 session id，存入 job.sessionId；
   之后每次执行都 resume 该固定会话，在 DSH 会话列表中可见可续聊。
-  会话被归档（`workspaceRegistry.archivedSessionIds`）后生成新 UUID 重建；
-  会话损坏（corrupt/seq-gap）时自愈重建。create 后调 `workspaceRegistry.create(cwd)`
+  会话被归档（`workspaceRegistry.archivedSessionIds`）后生成新 UUID 重建；会话损坏记 error，不自动重建。create 后调 `workspaceRegistry.create(cwd)`
   + `attachSession` 确保会话出现在 webUI 正确项目分组下。
 
 ## 验收标准
@@ -233,3 +229,15 @@ add/update 的 `activateOnSuccess` 缺省不填（成功后立即激活的另一
 - 不做模型用量主动探测（provider 不提供剩余额度查询，只有失败才知道耗尽）。
 - 不做跨进程模型池锁（单进程，与调度器一致）。
 - 不干预 DSH step 级 retry-policy（RATE_LIMIT 等瞬时失败由内置重试处理）。
+
+## DSH 0.3.0-rc.4 兼容性（0.0.5）
+
+- 声明 `engines.dsh: "^0.3.0-rc.4"`；发布包引用 `dist/*.js`，不使用版本豁免。
+- 在 Agent 的 setup 中 `installModelSelection`，并按会话已有 preset（默认 `standard`）调用 `agentPresets.mount`；每轮用 `agent.model.select` 固定模型，用 `permissionPresets.set` 固定权限档位。
+- 会话创建/恢复经 `ctx.agents` 与 `sessionPersistence.stat`；读取事件用 `session.readEvents`，等待落盘用 `ctx.sessions.flush`。一轮结束后等取消结算并释放本插件持有的 handle。已经被 Web 会话控制器持有的 live 会话可共享执行，但**不会**释放它的 handle。
+- 同一任务同一次只跑一轮；重入写 `break` 历史。`completed` 和 `max-tokens` 才算成功，其余 `turn/end`、异常、取消和超时都记 `error`。
+- 模型目录合并已注册 provider 和可配置 provider 目录；单个目录失败记日志并返回空模型列表，不清除默认模型。
+- `cron_job` 按 0.3 提供必填 output schema/render；Web 页面使用认证 Resource 路由；HTTP 立即触发会等待该任务执行队列收口，执行结果从 `/cron/api/runs` 读取。
+- 任务文件布局与既有持久化记录字段不变。旧版本按错误文本自动重建损坏会话的自愈逻辑未迁移：resume 失败会以错误显现，不自动丢弃会话。
+
+验收：`pnpm typecheck`；`pnpm test`（纯逻辑）；在隔离临时 HOME 中 `CRON_ACCEPTANCE=1 node --import tsx --test plugins/lib/cron-host.spec.ts`（从发布 tarball 解包，模拟模型/会话，验证加载、HTTP 鉴权、创建/更新/触发、模型切换、失败和重入）。不安装到正式 profile，也不执行真实 Provider 的提示。

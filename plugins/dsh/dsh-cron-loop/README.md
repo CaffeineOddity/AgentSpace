@@ -38,8 +38,8 @@ flowchart LR
 
 - 5 段 cron 表达式（分 时 日 月 周），支持 `*`、数字、`,`、`-`、`*/n`、英文缩写（`MON`/`JAN`…）。
 - 每个任务绑定固定会话：首次执行生成随机 UUID，之后每次 `resume` 复用，在 DSH 会话列表中可见可续聊。
-- 会话归档自动重建、会话损坏（corrupt/seq-gap）自动自愈。
-- 每任务可选权限模式（`read-only` / `workspace-write` / `danger-full-access`），写入完整 preset 三元组。
+- 会话归档后自动重建；损坏会话、取消和超时在任务历史中记为 `error`。
+- 每任务可选权限模式（`read-only` / `workspace-write` / `danger-full-access`），通过宿主的权限 preset 服务写入。
 - 执行历史持久化，每任务保留最近 50 条，记录状态与摘要文本。
 - 重启后 `running` 状态的记录标记为 `error`，调度从下次触发时间重算，不补积压。
 
@@ -51,7 +51,7 @@ flowchart LR
 
 - Node.js ≥ 22
 - pnpm ≥ 10（`package.json` 已锁定 `pnpm@10.33.2`）
-- DSH ≥ `0.2.2-rc.1`（`@deepseek-ai/dsh`），已安装并可用 `dsh web` 启动 Web 服务
+- DSH `0.3.0-rc.4`（`@deepseek-ai/dsh`），已安装并可用 `dsh web` 启动 Web 服务
 - `~/.dsh/settings.yaml` 已配置 `agent-default-model`（任务执行需要默认模型）
 
 ### 用 run.sh（推荐）
@@ -90,6 +90,8 @@ flowchart LR
    ```bash
    pnpm typecheck
    ```
+
+   回归测试：`pnpm test`。先运行 `./run.sh dsh-cron-loop release` 生成 `.dist` tarball，再用 `CRON_ACCEPTANCE=1 node --import tsx --test plugins/lib/cron-host.spec.ts` 在临时 HOME、假模型和随机端口中验收，不会安装到正式 profile。
 
 3. **把插件作为 bundle 安装进 web profile**
 

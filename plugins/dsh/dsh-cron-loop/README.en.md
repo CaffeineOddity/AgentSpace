@@ -38,8 +38,8 @@ flowchart LR
 
 - 5-field cron expressions (min hour day-of-month month day-of-week); supports `*`, numbers, `,`, `-`, `*/n`, English aliases (`MON`/`JAN`…).
 - Each job is bound to a fixed session: a random UUID is generated on first run, then `resume` reuses it; the session is visible and continuable in the DSH session list.
-- Auto-rebuild on session archive; auto-heal on corrupt/seq-gap sessions.
-- Per-job permission mode (`read-only` / `workspace-write` / `danger-full-access`), writing the full preset triple.
+- Auto-rebuild on session archive; corrupt sessions, cancellations, and timeouts are recorded as `error` in run history.
+- Per-job permission mode (`read-only` / `workspace-write` / `danger-full-access`), applied through the host permission preset service.
 - Execution history is persisted; each job keeps the latest 50 runs with status and summary text.
 - On restart, `running` records are marked `error`; the scheduler recomputes next-fire and does not replay backlog.
 
@@ -51,7 +51,7 @@ flowchart LR
 
 - Node.js ≥ 22
 - pnpm ≥ 10 (`package.json` pins `pnpm@10.33.2`)
-- DSH ≥ `0.2.2-rc.1` (`@deepseek-ai/dsh`), with `dsh web` able to start the Web server
+- DSH `0.3.0-rc.4` (`@deepseek-ai/dsh`), with `dsh web` able to start the Web server
 - `~/.dsh/settings.yaml` has `agent-default-model` configured (jobs need a default model)
 
 ### Via run.sh (recommended)
@@ -90,6 +90,8 @@ The `run.sh` at the repo root manages release and installation. Three mutually e
    ```bash
    pnpm typecheck
    ```
+
+   Regression tests: `pnpm test`. Generate the `.dist` tarball with `./run.sh dsh-cron-loop release`, then run the isolated host acceptance test with a temporary HOME, fake provider, and random port: `CRON_ACCEPTANCE=1 node --import tsx --test plugins/lib/cron-host.spec.ts`. It never installs into the real profile.
 
 3. **Install the plugin as a bundle into the web profile**
 
