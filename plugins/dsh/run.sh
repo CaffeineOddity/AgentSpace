@@ -323,6 +323,7 @@ do_release() {
     mkdir -p "$stage_dir"
     cp "$PLUGIN_DIR/package.json" "$stage_dir/package.json"
     cp -R "$PLUGIN_DIR/dist" "$stage_dir/dist"
+    [[ -d "$PLUGIN_DIR/bin" ]] && cp -R "$PLUGIN_DIR/bin" "$stage_dir/bin"
     cp "$PLUGIN_DIR/README.md" "$stage_dir/README.md" 2>/dev/null || true
     # 发布版 patch：./plugins/<id>.ts -> ./dist/<id>.js（仓库源 patch 保持 .ts 供 link 开发模式用）
     sed 's|\./plugins/\([^.]*\)\.ts|./dist/\1.js|g' "$PLUGIN_DIR/cordis.patch.yml" > "$stage_dir/cordis.patch.yml"
