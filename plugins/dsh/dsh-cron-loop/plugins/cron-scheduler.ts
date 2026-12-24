@@ -17,13 +17,24 @@ import { computeNextRun, matches, parseCron } from './lib/cron-core.ts'
 import { summarizeOwnedOutcome, waitIdleOrTimeout } from './lib/agent-run.ts'
 import { ModelPool } from './lib/model-pool.ts'
 import type { ModelSelection } from './lib/model-pool.ts'
-import type { CronJobRecord, CronRunRecord } from './cron-store.ts'
-import { normalizeCwd, normalizeModel } from './cron-store.ts'
+import type { CronDeliverTarget, CronJobRecord, CronRunRecord } from './cron-store.ts'
+import { normalizeAgentBotId, normalizeCwd, normalizeDeliverTarget, normalizeModel } from './cron-store.ts'
 import { CronAgents, configureAgent, registerSessionWorkspace } from './lib/cron-session.ts'
 import type {} from './cron-store.ts'
 
 const TICK_MS = 30_000
 const RUN_TIMEOUT_MS = 10 * 60_000
+
+/** 面向 dsh-agent-bot 的鸭子类型接口（DIP：不形成包级硬依赖）。 */
+interface AgentBotProactiveLike {
+  proactiveAsk(req: {
+    agentId?: string
+    prompt: string
+    traceId?: string
+    sessionKey?: string
+    deliverTo?: CronDeliverTarget
+  }): Promise<{ ok: boolean; agentId?: string; text?: string; error?: string; delivered?: boolean }>
+}
 
 /** 尚未开始的调度动作必须可以被插件卸载取消。 */
 class CancellableQueue {
@@ -201,28 +212,32 @@ class JobRuntime {
     const running: CronRunRecord = { id: `run-${job.id}-${startedAt}`, jobId: job.id, jobName: job.name, startedAt, status: 'running' }
     await store.putRun(running)
     await mergeJobUpdate(store, job.id, { lastRunAt: startedAt, lastStatus: 'running' })
-    const { selection, fromPool } = await this.pickModel(job)
-    if (selection === undefined && fromPool) {
-      const finishedAt = Date.now()
-      await store.putRun({ ...running, finishedAt, status: 'error', error: 'all models exhausted' })
-      await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: finishedAt, runStats: countRun(job, false) })
-      this.ctx.logger.warn(`cron-scheduler: job ${job.id} all models exhausted, pausing`)
-      return
-    }
     let succeeded = false
     try {
-      const result = await this.executeRound(job, running, startedAt, selection)
-      succeeded = result.succeeded
-      if (!succeeded && result.failure !== null && fromPool && this.pool !== null && failureCode(result.failure.code)) {
-        await this.pool.markExhausted(selection!.id, result.failure.code === 'INVALID_CREDENTIAL')
-        const next = this.pool.pickAvailable()
-        if (next === null) await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: Date.now() })
-        else {
-          const retry = await this.executeRound(job, { ...running, id: `run-${job.id}-${Date.now()}` }, Date.now(), next)
-          succeeded = retry.succeeded
-          if (!succeeded && retry.failure !== null && failureCode(retry.failure.code)) {
-            await this.pool.markExhausted(next.id, retry.failure.code === 'INVALID_CREDENTIAL')
-            if (this.pool.pickAvailable() === null) await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: Date.now() })
+      if (job.agentBotId !== undefined && job.agentBotId.trim() !== '') {
+        succeeded = await this.executeAgentBotRound(job, running, startedAt)
+      } else {
+        const { selection, fromPool } = await this.pickModel(job)
+        if (selection === undefined && fromPool) {
+          const finishedAt = Date.now()
+          await store.putRun({ ...running, finishedAt, status: 'error', error: 'all models exhausted' })
+          await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: finishedAt, runStats: countRun(job, false) })
+          this.ctx.logger.warn(`cron-scheduler: job ${job.id} all models exhausted, pausing`)
+          return
+        }
+        const result = await this.executeRound(job, running, startedAt, selection)
+        succeeded = result.succeeded
+        if (!succeeded && result.failure !== null && fromPool && this.pool !== null && failureCode(result.failure.code)) {
+          await this.pool.markExhausted(selection!.id, result.failure.code === 'INVALID_CREDENTIAL')
+          const next = this.pool.pickAvailable()
+          if (next === null) await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: Date.now() })
+          else {
+            const retry = await this.executeRound(job, { ...running, id: `run-${job.id}-${Date.now()}` }, Date.now(), next)
+            succeeded = retry.succeeded
+            if (!succeeded && retry.failure !== null && failureCode(retry.failure.code)) {
+              await this.pool.markExhausted(next.id, retry.failure.code === 'INVALID_CREDENTIAL')
+              if (this.pool.pickAvailable() === null) await mergeJobUpdate(store, job.id, { lastStatus: 'error', enabled: false, updatedAt: Date.now() })
+            }
           }
         }
       }
@@ -252,6 +267,40 @@ class JobRuntime {
         }
       }
     }
+  }
+
+  /** 委托 dsh-agent-bot 的 proactiveAsk 唤醒指定智能体（可选同步推送至通道）。 */
+  private async executeAgentBotRound(job: CronJobRecord, running: CronRunRecord, startedAt: number): Promise<boolean> {
+    const store = this.ctx.cronLoopStore
+    const root = this.ctx[Context.root] as unknown as { get(name: string): unknown }
+    const bot = root.get('agentBot') as Partial<AgentBotProactiveLike> | undefined
+    if (!bot || typeof bot.proactiveAsk !== 'function') {
+      const finishedAt = Date.now()
+      const err = 'agentBot 服务未就绪或不支持 proactiveAsk（请确认 dsh-agent-bot 已加载）'
+      await store.putRun({ ...running, finishedAt, status: 'error', error: err })
+      await mergeJobUpdate(store, job.id, { lastRunAt: startedAt, lastStatus: 'error', updatedAt: finishedAt, runStats: countRun(job, false) })
+      return false
+    }
+    const sessionKey = job.newSessionPerRun === true ? `cron-${job.id}-${startedAt}` : `cron-${job.id}`
+    const res = await bot.proactiveAsk({
+      agentId: job.agentBotId,
+      prompt: job.prompt,
+      traceId: running.id,
+      sessionKey,
+      deliverTo: job.deliverTarget,
+    })
+    const finishedAt = Date.now()
+    if (!res.ok) {
+      const err = res.error ?? 'agentBot proactiveAsk failed'
+      await store.putRun({ ...running, finishedAt, status: 'error', error: err, summary: res.text?.slice(0, 500) || undefined })
+      await mergeJobUpdate(store, job.id, { lastRunAt: startedAt, lastStatus: 'error', updatedAt: finishedAt, runStats: countRun(job, false) })
+      return false
+    }
+    const suffix = res.delivered ? '（已推送通道）' : ''
+    const summary = (res.text && res.text.trim() !== '' ? res.text : `agentBot(${res.agentId ?? job.agentBotId}) 执行完成${suffix}`).slice(0, 500)
+    await store.putRun({ ...running, finishedAt, status: 'ok', summary })
+    await mergeJobUpdate(store, job.id, { lastRunAt: startedAt, lastStatus: 'ok', updatedAt: finishedAt, runStats: countRun(job, true) })
+    return true
   }
 
   private async executeRound(job: CronJobRecord, running: CronRunRecord, startedAt: number, modelOverride?: ModelSelection): Promise<{ succeeded: boolean; failure: { code: string; message: string } | null }> {
@@ -367,6 +416,7 @@ export function apply(ctx: Context): void {
       '- clear_runs: 删除任务执行历史（id 必填；不指定 id 则删除全部历史）',
       '- 成功后激活另一个任务：add/update 时传 activateOnSuccess（另一个任务 id）；本任务成功后目标立即进入 running 且下次触发时间顺延',
       '- 固定模型：add/update 时传 model {provider, model}；配了就绕过模型池直接用它，不配走模型池，模型池没配走 DSH 默认',
+      '- 联动 AgentBot：add/update 时传 agentBotId（如 "default" 或 "ceo"）与可选 deliverTarget {providerId, sessionParts, sender?}，到期后将唤醒该智能体并可选推送结果至飞书等通道',
     ].join('\n'),
     parameters: {
       action: { type: 'string', enum: ['add', 'list', 'update', 'remove', 'pause', 'resume', 'runs', 'clear_runs'], required: true, description: '要执行的动作' },
@@ -381,6 +431,8 @@ export function apply(ctx: Context): void {
       newSessionPerRun: { type: 'boolean', description: '每轮新会话（缺省 false 沿用同一会话）' },
       activateOnSuccess: { type: 'string', description: '成功后立即激活的另一个任务 id（进入 running，下次触发时间顺延；缺省不激活）' },
       model: { type: 'object', additionalProperties: false, properties: { provider: { type: 'string', description: 'DSH provider 路由（如 deepseek-official、xai、volcengine）' }, model: { type: 'string', description: '模型 id（如 deepseek-flash、grok-4.7、ark-code-latest）' } }, description: '本任务固定的模型；配了绕过模型池，不配走模型池/DSH 默认' },
+      agentBotId: { type: 'string', description: '可选：委托 dsh-agent-bot 唤醒的 agentId（填 "default" 使用全局默认大脑，如内置 CEO）' },
+      deliverTarget: { type: 'object', additionalProperties: false, properties: { providerId: { type: 'string', description: '通道 providerId（如 lark:<botId>）' }, sessionParts: { type: 'object', additionalProperties: true, properties: {}, description: '目标会话键值对（如 {"chat_id":"oc_xxx"}）' }, sender: { type: 'string', description: '可选发件人标识' } }, description: '可选：配合 agentBotId 使用，把本轮结果主动推送至目标通道' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     async execute(args, exec) {
@@ -408,7 +460,9 @@ export function apply(ctx: Context): void {
           continuous: typeof args.continuous === 'boolean' ? args.continuous : undefined,
           newSessionPerRun: typeof args.newSessionPerRun === 'boolean' ? args.newSessionPerRun : undefined,
           activateOnSuccess: typeof args.activateOnSuccess === 'string' ? args.activateOnSuccess : undefined,
-          model: args.model as { provider?: string; model?: string } | undefined })
+          model: args.model as { provider?: string; model?: string } | undefined,
+          agentBotId: typeof args.agentBotId === 'string' ? args.agentBotId : undefined,
+          deliverTarget: args.deliverTarget as { providerId?: string; sessionParts?: Record<string, string>; sender?: string } | undefined })
         return `已创建任务 ${job.id}「${job.name}」\ncron: ${job.cron}\n目录: ${job.cwd}\nprompt: ${job.prompt}`
       }
       if (action === 'clear_runs' && (id === undefined || id === '')) {
@@ -435,7 +489,10 @@ export function apply(ctx: Context): void {
           continuous: typeof args.continuous === 'boolean' ? args.continuous : job.continuous,
           newSessionPerRun: typeof args.newSessionPerRun === 'boolean' ? args.newSessionPerRun : job.newSessionPerRun,
           activateOnSuccess: typeof args.activateOnSuccess === 'string' ? args.activateOnSuccess || undefined : job.activateOnSuccess,
-          model: args.model === undefined ? job.model : normalizeModel(args.model as { provider?: string; model?: string }), updatedAt: Date.now(),
+          model: args.model === undefined ? job.model : normalizeModel(args.model as { provider?: string; model?: string }),
+          agentBotId: args.agentBotId === undefined ? job.agentBotId : normalizeAgentBotId(args.agentBotId as string),
+          deliverTarget: args.deliverTarget === undefined ? job.deliverTarget : normalizeDeliverTarget(args.deliverTarget as { providerId?: string; sessionParts?: Record<string, string>; sender?: string }),
+          updatedAt: Date.now(),
         })
         const next = store.jobs.get(id)!
         return `已更新 ${next.id}: cron=${next.cron} enabled=${String(next.enabled)} continuous=${String(next.continuous ?? false)} newSessionPerRun=${String(next.newSessionPerRun ?? false)} activateOnSuccess=${String(next.activateOnSuccess ?? '')}`
@@ -445,7 +502,7 @@ export function apply(ctx: Context): void {
   }))
 }
 
-export async function createJob(ctx: Context, input: { name?: string; cwd: string; cron: string; prompt: string; enabled?: boolean; permissionMode?: string; continuous?: boolean; newSessionPerRun?: boolean; activateOnSuccess?: string; model?: { provider?: string; model?: string } }): Promise<CronJobRecord> {
+export async function createJob(ctx: Context, input: { name?: string; cwd: string; cron: string; prompt: string; enabled?: boolean; permissionMode?: string; continuous?: boolean; newSessionPerRun?: boolean; activateOnSuccess?: string; model?: { provider?: string; model?: string }; agentBotId?: string; deliverTarget?: { providerId?: string; sessionParts?: Record<string, string>; sender?: string } }): Promise<CronJobRecord> {
   parseCron(input.cron)
   const cwd = normalizeCwd(input.cwd)
   if (cwd === '' || !cwd.startsWith('/')) throw new Error(`cron-scheduler: cwd must be an absolute path (after ~ expansion), got "${input.cwd}"`)
@@ -460,7 +517,10 @@ export async function createJob(ctx: Context, input: { name?: string; cwd: strin
     id, name: input.name || input.prompt.replace(/\s+/g, ' ').trim().slice(0, 24) || '未命名任务', cwd, cron: input.cron,
     prompt: input.prompt, enabled: input.enabled ?? true, permissionMode: input.permissionMode ?? 'danger-full-access',
     continuous: input.continuous ?? false, newSessionPerRun: input.newSessionPerRun ?? false,
-    activateOnSuccess: input.activateOnSuccess || undefined, model: normalizeModel(input.model), timezone: 'local', createdAt: now, updatedAt: now,
+    activateOnSuccess: input.activateOnSuccess || undefined, model: normalizeModel(input.model),
+    agentBotId: normalizeAgentBotId(input.agentBotId),
+    deliverTarget: normalizeDeliverTarget(input.deliverTarget),
+    timezone: 'local', createdAt: now, updatedAt: now,
   }
   await store.putJob(job)
   return job

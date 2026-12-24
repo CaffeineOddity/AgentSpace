@@ -34,7 +34,9 @@ DSH 内置的 automation/automation 工具是「全局/会话级」定时任务�
   `continuous?`（缺省 `false`：执行完等下次 cron 触发；`true`：成功后立即续跑下一轮）,
   `timezone`, `sessionId?`, `createdAt`, `updatedAt`, `lastRunAt?`, `lastStatus?`, `nextRunAt?`,
   `activateOnSuccess?`（成功后立即激活的另一个任务 id，缺省不激活）,
-  `model?`（`{provider, model}`，本任务固定模型，配了绕过模型池，缺省走模型池/DSH 默认）
+  `model?`（`{provider, model}`，本任务固定模型，配了绕过模型池，缺省走模型池/DSH 默认）,
+  `agentBotId?`（可选：委托给 `dsh-agent-bot` 唤醒的 agent id，填 `'default'` 自动路由至全局默认大脑如内置 CEO）,
+  `deliverTarget?`（可选：`{providerId, sessionParts, sender?}`，配合 `agentBotId` 将本轮产出主动推送至飞书等通道）
 - `CronRunRecord`：`id`, `jobId`, `jobName`, `startedAt`, `finishedAt?`,
   `status`, `sessionId?`, `summary?`, `error?`
 - 每 job 保留最近 50 条 run（写入新 run 时裁剪旧 run）。

@@ -10,6 +10,13 @@ import { join, basename, dirname } from 'node:path'
 import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 
+/** 主动推送目标（与 dsh-agent-bot 联动时，把结果推送到指定通道，如飞书群）。 */
+export interface CronDeliverTarget {
+  providerId: string
+  sessionParts: Record<string, string>
+  sender?: string
+}
+
 /** 一条定时任务。 */
 export interface CronJobRecord {
   /** 任务 id（创建时刻时间戳：`年月日时分秒.毫秒`）。 */
@@ -34,6 +41,10 @@ export interface CronJobRecord {
   activateOnSuccess?: string
   /** 本任务固定的模型（provider + model）；配了绕过模型池直接用它，缺省走模型池/DSH 默认。 */
   model?: JobModel
+  /** 可选：委托给 dsh-agent-bot 的指定 agentId（填 'default' 表示全局默认大脑，如内置 CEO）。 */
+  agentBotId?: string
+  /** 可选：配合 agentBotId 使用，把本轮结果主动推送到指定通道。 */
+  deliverTarget?: CronDeliverTarget
   /** 保留字段：v1 固定本地时区。 */
   timezone: string
   /** 绑定的会话 id（首次执行时生成，之后固定复用）。 */
@@ -91,6 +102,12 @@ const jobSchema = z.object({
   newSessionPerRun: z.boolean().optional(),
   activateOnSuccess: z.string().optional(),
   model: z.object({ provider: z.string().min(1), model: z.string().min(1) }).optional(),
+  agentBotId: z.string().min(1).optional(),
+  deliverTarget: z.object({
+    providerId: z.string().min(1),
+    sessionParts: z.record(z.string(), z.string()),
+    sender: z.string().optional(),
+  }).optional(),
   sessionId: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -139,6 +156,31 @@ export function normalizeModel(model: { provider?: string; model?: string } | un
   const name = (model.model ?? '').trim()
   if (provider === '' || name === '') return undefined
   return { provider, model: name }
+}
+
+/** 规整可选 agentBotId：空白视为未配置（返回 undefined）。 */
+export function normalizeAgentBotId(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+/** 规整可选通道推送目标：providerId 与至少一个非空 sessionParts 键值对才生效。 */
+export function normalizeDeliverTarget(
+  raw: { providerId?: string; sessionParts?: Record<string, string>; sender?: string } | undefined,
+): CronDeliverTarget | undefined {
+  if (raw === undefined) return undefined
+  const providerId = (raw.providerId ?? '').trim()
+  if (providerId === '' || raw.sessionParts === undefined) return undefined
+  const sessionParts: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw.sessionParts)) {
+    const key = k.trim()
+    const val = typeof v === 'string' ? v.trim() : ''
+    if (key !== '' && val !== '') sessionParts[key] = val
+  }
+  if (Object.keys(sessionParts).length === 0) return undefined
+  const sender = typeof raw.sender === 'string' && raw.sender.trim() !== '' ? raw.sender.trim() : undefined
+  return sender !== undefined ? { providerId, sessionParts, sender } : { providerId, sessionParts }
 }
 
 /**

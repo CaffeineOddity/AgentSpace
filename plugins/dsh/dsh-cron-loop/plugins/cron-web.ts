@@ -2,7 +2,7 @@
 // 复用 ruliu-config 的「前缀路由 + assets 单文件页」形态；所有变更走 cronStore，
 // cron 校验复用 cron-core，保证与工具/命令同一套语义。
 
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,7 @@ import type { ModelPoolFile } from './lib/model-pool.ts'
 import { createJob } from './cron-scheduler.ts'
 import type { CronLoopScheduler } from './cron-scheduler.ts'
 import type { CronJobRecord } from './cron-store.ts'
-import { normalizeCwd, normalizeModel } from './cron-store.ts'
+import { normalizeAgentBotId, normalizeCwd, normalizeDeliverTarget, normalizeModel } from './cron-store.ts'
 
 /** 插件名。 */
 export const name = 'cron-web'
@@ -106,6 +106,8 @@ export function apply(ctx: Context): void {
               newSessionPerRun?: boolean
               activateOnSuccess?: string
               model?: { provider?: string; model?: string }
+              agentBotId?: string
+              deliverTarget?: { providerId?: string; sessionParts?: Record<string, string>; sender?: string }
             }
             if (body.cwd === undefined || body.cwd === '') throw new Error('cwd is required')
             if (body.prompt === undefined || body.prompt === '') throw new Error('prompt is required')
@@ -120,6 +122,8 @@ export function apply(ctx: Context): void {
               newSessionPerRun: body.newSessionPerRun,
               activateOnSuccess: body.activateOnSuccess,
               model: body.model,
+              agentBotId: body.agentBotId,
+              deliverTarget: body.deliverTarget,
             })
             return { ok: true, job: jobView(job) }
         })
@@ -165,6 +169,8 @@ export function apply(ctx: Context): void {
               newSessionPerRun?: boolean
               activateOnSuccess?: string
               model?: { provider?: string; model?: string }
+              agentBotId?: string
+              deliverTarget?: { providerId?: string; sessionParts?: Record<string, string>; sender?: string } | null
             }
             if (body.cron !== undefined) parseCron(body.cron)
             const next: CronJobRecord = {
@@ -178,6 +184,8 @@ export function apply(ctx: Context): void {
               newSessionPerRun: body.newSessionPerRun ?? job.newSessionPerRun,
               activateOnSuccess: body.activateOnSuccess !== undefined ? (body.activateOnSuccess === '' ? undefined : body.activateOnSuccess) : job.activateOnSuccess,
               model: body.model === undefined ? job.model : normalizeModel(body.model),
+              agentBotId: body.agentBotId === undefined ? job.agentBotId : normalizeAgentBotId(body.agentBotId),
+              deliverTarget: body.deliverTarget === undefined ? job.deliverTarget : normalizeDeliverTarget(body.deliverTarget ?? undefined),
               updatedAt: Date.now(),
             }
             await store().putJob(next)
@@ -309,6 +317,35 @@ export function apply(ctx: Context): void {
           reportFailure(res, error, 500)
           throw error
         }
+      })
+    },
+  })
+
+  // AgentBot 联动探测：若 dsh-agent-bot 在同一宿主中激活，列出可用 agent 与在线通道。
+  web.register({
+    kind: 'exact',
+    path: '/cron/api/agent-bot',
+    handler: (req, res) => {
+      if ((req.method ?? 'GET') !== 'GET') {
+        json(res, 405, { error: 'method not allowed' })
+        return
+      }
+      const root = ctx[Context.root] as unknown as { get(name: string): unknown }
+      const bot = root.get('agentBot') as {
+        listAgents?(): { id: string; name: string }[]
+        getDefaultAgent?(): { id: string; name: string } | undefined
+        listProviders?(): { id: string; label?: string }[]
+      } | undefined
+      if (!bot) {
+        json(res, 200, { available: false, defaultAgentId: null, agents: [], providers: [] })
+        return
+      }
+      const def = typeof bot.getDefaultAgent === 'function' ? bot.getDefaultAgent() : undefined
+      json(res, 200, {
+        available: true,
+        defaultAgentId: def?.id ?? null,
+        agents: typeof bot.listAgents === 'function' ? bot.listAgents() : [],
+        providers: typeof bot.listProviders === 'function' ? bot.listProviders() : [],
       })
     },
   })
