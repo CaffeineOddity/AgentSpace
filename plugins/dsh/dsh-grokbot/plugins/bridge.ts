@@ -76,7 +76,8 @@ function errText(err: unknown): string {
 
 export function healthPayload(deps: BridgeDeps): Record<string, unknown> {
   const bot = deps.getAgentBot()
-  const agents = (deps.listAgents ?? listAgentBotAgents)()
+  // 只暴露 workspace 存在的 agent：不存在的不出现在列表里，也不会成为默认 agent。
+  const agents = (deps.listAgents ?? listAgentBotAgents)().filter((a) => a.workspaceExists)
   const selected = selectAgent(agents, undefined, deps.config.defaultAgentId)
   let providers: string[] = []
   if (bot) {

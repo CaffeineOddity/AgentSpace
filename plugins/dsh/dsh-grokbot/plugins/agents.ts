@@ -71,7 +71,8 @@ export function findAgent(agents: AgentInfo[], key: string): AgentInfo | undefin
 }
 
 /**
- * 选择目标 agent：显式 agentId > 配置的 defaultAgentId > 第一个 workspace 存在的 agent > 第一个 agent。
+ * 选择目标 agent：显式 agentId > 配置的 defaultAgentId > 第一个 workspace 存在的 agent。
+ * 不可用（workspace 不存在）的 agent 不会被选中：显式或默认指向它时直接报错，不再回退。
  */
 export function selectAgent(
   agents: AgentInfo[],
@@ -81,16 +82,19 @@ export function selectAgent(
   if (requested !== undefined && requested.trim() !== '') {
     const found = findAgent(agents, requested)
     if (!found) return { error: '找不到 agent: ' + requested }
+    if (!found.workspaceExists) return { error: 'agent 的 workspace 不存在: ' + found.name + ' (' + found.workspace + ')' }
     return { agent: found }
   }
   if (defaultAgentId !== undefined && defaultAgentId.trim() !== '') {
     const found = findAgent(agents, defaultAgentId)
-    if (found) return { agent: found }
+    if (found) {
+      if (!found.workspaceExists) return { error: '默认 agent 的 workspace 不存在: ' + found.name + ' (' + found.workspace + ')' }
+      return { agent: found }
+    }
   }
   const usable = agents.find((a) => a.workspaceExists)
   if (usable) return { agent: usable }
-  if (agents[0]) return { agent: agents[0] }
-  return { error: 'agent-bot 没有配置任何 agent' }
+  return { error: '没有可用的 agent（workspace 不存在）' }
 }
 
 /** 复刻 agent-bot 的 sessionKey 编码：providerId_按 key 字母序的各值（session_by_sender 时含 sender）。 */

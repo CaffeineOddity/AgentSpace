@@ -14,10 +14,18 @@
 | /grokbot/sync | POST | 脱敏的同步结果 |
 | /grokbot/ask | POST | 展平 pending 后的本轮结果 |
 
+### agent 可见性
+
+- agent-bot 清单里 `workspace` 不存在（或为空、不是目录）的 agent 视为不可用：`/grokbot/health` 的 `agents` 不返回它，`/grokbot/ask` 也不选择它。
+- 选择顺序：显式 `agentId`（或 `agent`）> 配置的 `defaultAgentId` > 第一个可用 agent。显式或默认指向不可用 agent 时直接报错（显式 404、默认 503），**不再**回退到“第一个 agent”或“第一个 workspace 存在的 agent”。
+- 没有可用 agent 时，health 返回空 `agents` 和 `defaultAgentId: null`。
+- 只读过滤，不删除、不改写 agent-bot 的配置；workspace 恢复存在后该 agent 自动重新可用。
+
 ## 验收
 
 - pnpm typecheck / pnpm build / pnpm test 通过。
 - ./run.sh dsh-grokbot -d 后重启 dsh web，health 返回 agentBotReady: true、providerRegistered: true。
+- workspace 不存在的 agent 不出现在 health.agents 中；指定它 ask 返回 404；默认指向它返回 503。
 - sync 返回 ok: true 且输出不含 token。
 - ask "请只回复 OK" 返回 ok: true 且 text 含 OK。
 - DSH Web 停止时 CLI 返回 "DSH Web 未运行" 的 JSON，退出码 3。
