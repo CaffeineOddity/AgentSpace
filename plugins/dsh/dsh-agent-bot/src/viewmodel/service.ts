@@ -384,7 +384,15 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
     },
     listProviders() {
       const out: AgentChannelProviderInfo[] = []
-      for (const [id, info] of providers) out.push({ id, label: info.label, listGroupAgents: info.listGroupAgents, deliver: info.deliver })
+      for (const [id, info] of providers) {
+        out.push({
+          id,
+          label: info.label,
+          listGroupAgents: info.listGroupAgents,
+          conversationKey: info.conversationKey,
+          deliver: info.deliver,
+        })
+      }
       return out
     },
     registerProvider(reg: AgentChannelProviderRegistration) {
@@ -398,6 +406,7 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
         label: reg.label || reg.id,
         token,
         listGroupAgents: reg.listGroupAgents,
+        conversationKey: reg.conversationKey,
         deliver: reg.deliver,
       })
       return () => {

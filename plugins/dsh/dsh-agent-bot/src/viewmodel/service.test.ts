@@ -1000,3 +1000,44 @@ describe('直连 needs_target_workspace：会话开在专家工作区，做完�
     expect(listTasksIn('done')).toHaveLength(0)
   })
 })
+
+describe('registerProvider conversationKey', () => {
+  it('保留通道自定义 conversationKey，使同 chat_id 不同 app_id 共享同一块任务板', async () => {
+    seedRunnableAgent(false)
+    const followups: unknown[] = []
+    const svc = createAgentBotService(fakeHost([], idleNow, { followups }))
+    svc.registerProvider({
+      id: 'feishu',
+      label: '飞书',
+      conversationKey: (parts) => parts.chat_id ?? '',
+    })
+    const { writeTask } = await import('../model/teamwork/task-board.js')
+    writeTask('running', {
+      taskId: 'task_lark_shared',
+      taskLead: 'a1',
+      leadName: '联运',
+      sender: 'ou_alice',
+      providerId: 'feishu',
+      sessionParts: { app_id: 'cli_bot_1', chat_id: 'oc_shared' },
+      originContext: '用户[ou_alice]: 做一个落地页',
+      access: 'write',
+      createdAt: Date.now(),
+      deadlineAt: 0,
+      groupSnapshot: [],
+      assignees: [],
+      body: '## 摘要\n飞书同群共享任务',
+    })
+    await svc.ask({
+      agentId: 'a1',
+      context: '用户[ou_bob]: 进展如何',
+      meta: {
+        traceId: 't-lark-2',
+        providerId: 'feishu',
+        sessionParts: { app_id: 'cli_bot_2', chat_id: 'oc_shared' },
+        sender: 'ou_bob',
+      },
+    })
+    expect(JSON.stringify(followups)).toContain('task_lark_shared')
+    expect(svc.listProviders().find((p) => p.id === 'feishu')?.conversationKey).toBeTypeOf('function')
+  })
+})
