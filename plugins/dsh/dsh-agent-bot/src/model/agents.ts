@@ -11,12 +11,14 @@ import {
   expandHomePath,
   loadConfig,
   loadSkillsMap,
+  parseAgentModel,
   parseConcurrency,
   parsePermissionMode,
   saveConfig,
   parsePromptPlacement,
   type AgentBotFileConfig,
   type AgentConfig,
+  type AgentModelConfig,
   type Concurrency,
   type PermissionMode,
   type PromptPlacement,
@@ -50,6 +52,7 @@ export interface AgentWrite {
   session_timeout_minutes: number
   concurrency: Concurrency
   needs_target_workspace: boolean
+  model?: AgentModelConfig
 }
 
 /** 当前 agents 拷贝。 */
@@ -116,6 +119,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
   }
 
   const existing = cfg.agents.find((a) => a.id === id)
+  const model = parseAgentModel(input.model)
   const agent: AgentConfig = {
     id,
     name,
@@ -132,6 +136,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
     session_timeout_minutes: timeout,
     concurrency: parseConcurrency(input.concurrency),
     needs_target_workspace: input.needs_target_workspace === true,
+    ...(model !== undefined ? { model } : {}),
     sessions: existing === undefined ? {} : { ...existing.sessions },
   }
   const agents = creating
@@ -354,6 +359,7 @@ function uniqueStrings(raw: string[], known: Set<string>, dropped: string[]): st
 function copyAgent(agent: AgentConfig): AgentConfig {
   return {
     ...agent,
+    ...(agent.model !== undefined ? { model: { ...agent.model } } : {}),
     skill_groups: [...agent.skill_groups],
     sessions: { ...agent.sessions },
   }
@@ -361,14 +367,8 @@ function copyAgent(agent: AgentConfig): AgentConfig {
 
 function persistAgents(cfg: AgentBotFileConfig, agents: AgentConfig[]): void {
   saveConfig({
-    skill_roots: cfg.skill_roots,
-    skill_groups: cfg.skill_groups,
-    prompts: cfg.prompts,
+    ...cfg,
     agents,
-    skill_apply: cfg.skill_apply,
-    pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
-    patrol_interval_minutes: cfg.patrol_interval_minutes,
-    use_hub_experts: cfg.use_hub_experts,
   })
 }
 

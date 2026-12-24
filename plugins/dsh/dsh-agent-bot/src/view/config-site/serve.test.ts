@@ -14,6 +14,7 @@ describe('config-site siteKey', () => {
     expect(siteKey('/agent-bot/skills')).toBe('skills')
     expect(siteKey('/agent-bot/prompts')).toBe('prompts')
     expect(siteKey('/agent-bot/agents')).toBe('agents')
+    expect(siteKey('/agent-bot/tasks')).toBe('tasks')
     expect(siteKey('/agent-bot/chat')).toBe('chat')
     expect(siteKey('/agent-bot/settings')).toBe('settings')
     expect(siteKey('/agent-bot/log')).toBe('log')
@@ -32,7 +33,7 @@ describe('config-site siteKey', () => {
   it('白名单文件都在 assets 目录', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), 'assets')
     const names = [...new Set(Object.values(FILES))]
-    expect(names.sort()).toEqual(['agents.html', 'chat.html', 'log.html', 'prompts.html', 'settings.html', 'site.css', 'site.js', 'skills.html'])
+    expect(names.sort()).toEqual(['agents.html', 'chat.html', 'log.html', 'prompts.html', 'settings.html', 'site.css', 'site.js', 'skills.html', 'tasks.html'])
     for (const file of names) {
       expect(existsSync(join(dir, file)), file).toBe(true)
     }

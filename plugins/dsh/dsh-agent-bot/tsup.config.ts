@@ -1,9 +1,11 @@
+import { cpSync, chmodSync, existsSync } from 'node:fs'
 import { defineConfig } from 'tsup'
 
 /**
  * 智能体中枢 DSH 插件构建：
  * - src/index.ts        → dist/index.js   （Host 半体，ESM）
  * - src/client/index.ts → dist/client.js  （Client 半体，闭包工厂）
+ * - src/builtin-skills  → dist/builtin-skills（随包分发的内置技能）
  */
 export default defineConfig([
   {
@@ -15,6 +17,13 @@ export default defineConfig([
     // 配置站静态页：src/view/config-site/assets/* → dist/config-site/assets/，供 GET /agent-bot 前缀读取。
     publicDir: 'src/view',
     external: ['@deepseek-ai/cordis', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery'],
+    async onSuccess() {
+      if (existsSync('src/builtin-skills')) {
+        cpSync('src/builtin-skills', 'dist/builtin-skills', { recursive: true, force: true })
+        const cliPath = 'dist/builtin-skills/agent-hiring/scripts/manage-agents.mjs'
+        if (existsSync(cliPath)) chmodSync(cliPath, 0o755)
+      }
+    },
   },
   {
     entry: { client: 'src/client/index.ts' },

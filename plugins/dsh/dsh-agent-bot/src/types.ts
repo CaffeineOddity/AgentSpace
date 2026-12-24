@@ -196,16 +196,65 @@ export function conversationKeyOf(
     .join('&')
 }
 
+export interface LlmModelCatalogGroup {
+  id: string
+  name: string
+  models: Array<{ id: string; name: string }>
+}
+
+export interface LlmModelCatalog {
+  defaultModel: { provider: string; model: string } | null
+  providers: LlmModelCatalogGroup[]
+}
+
+export interface AgentProactiveDeliverTarget {
+  providerId: string
+  sessionParts: Record<string, string>
+  sender?: string
+}
+
+export interface AgentProactiveAskRequest {
+  /** 目标 agentId；缺省或 'default' 时自动使用中枢默认大脑。 */
+  agentId?: string
+  /** 主动触发指令。 */
+  prompt: string
+  /** 可选追踪 id。 */
+  traceId?: string
+  /** 走本地模式时的会话槽标识（缺省 'proactive'）。 */
+  sessionKey?: string
+  /** 指定目标通道（如飞书）时，本轮结果经通道 deliver 异步推送。 */
+  deliverTo?: AgentProactiveDeliverTarget
+}
+
+export interface AgentProactiveAskResponse {
+  ok: boolean
+  agentId: string
+  agentName: string
+  deliveredVia: string
+  delivered: boolean
+  messages: AgentOutboundMessage[]
+  text: string
+  error?: string
+}
+
 export interface AgentBotService {
   listAgents(): AgentSummary[]
   getAgent(id: string): AgentSummary | undefined
+  /** 返回中枢默认团队大脑（优先 config.default_agent_id → 内置 ceo → 第一个 agent）。 */
+  getDefaultAgent(): AgentSummary | undefined
+  /** 列举宿主当前可用 LLM provider 与模型目录（供配置页选模型）。 */
+  listModels(): Promise<LlmModelCatalog>
   listProviders(): AgentChannelProviderInfo[]
   registerProvider(reg: AgentChannelProviderRegistration): () => void
   ask(req: AgentAskRequest): Promise<AgentAskResponse>
+  /** 主动触发一轮任务（供 cron-loop 定时节拍或管理台调用，支持经通道 deliver 推回 IM）。 */
+  proactiveAsk(req: AgentProactiveAskRequest): Promise<AgentProactiveAskResponse>
   /** /agent 命令与 rpc 共用：解析 rawInput 调本地 ask，展平 pending，返回所有条。 */
   localAsk(rawInput: string, sessionKey?: string, targetWorkspace?: string): Promise<{ messages: AgentOutboundMessage[]; error?: string }>
   /** 按 providerId 查已登记通道的收口能力。 */
   providerDeliver(providerId: string): ((req: AgentDeliverRequest) => Promise<void>) | undefined
+  /** 手动触发巡检复核（供任务看板一键重试/复核）。 */
+  reconcileAll(): Promise<void>
   /**
    * 宿主事件入口：某会话变为 idle（`agent/status`）时调用，
    * 让协作链「做完就上报/收口」，不依赖轮询。

@@ -26,6 +26,7 @@ export async function ensureLive(agent: AgentConfig, sessionId: string, host: Re
       promptText: '',
       variables: {},
       permissionMode: agent.permission_mode,
+      model: agent.model,
     })
   } catch (err) {
     console.warn(`agent-bot: 拉起会话 ${sessionId}（agent ${agent.id}）失败: ${(err as Error).message}`)

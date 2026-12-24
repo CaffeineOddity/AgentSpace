@@ -239,14 +239,9 @@ export function deletePromptClearingRefs(name: string): void {
     skill_groups: [...agent.skill_groups],
   }))
   saveConfig({
-    skill_roots: cfg.skill_roots,
-    skill_groups: cfg.skill_groups,
+    ...cfg,
     prompts: next,
     agents,
-    skill_apply: cfg.skill_apply,
-    pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
-    patrol_interval_minutes: cfg.patrol_interval_minutes,
-    use_hub_experts: cfg.use_hub_experts,
   })
 }
 
@@ -267,14 +262,8 @@ function copyPrompts(prompts: Record<string, PromptConfig>): Record<string, Prom
 
 function persistPrompts(cfg: AgentBotFileConfig, prompts: Record<string, PromptConfig>): void {
   saveConfig({
-    skill_roots: cfg.skill_roots,
-    skill_groups: cfg.skill_groups,
+    ...cfg,
     prompts,
-    agents: cfg.agents,
-    skill_apply: cfg.skill_apply,
-    pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
-    patrol_interval_minutes: cfg.patrol_interval_minutes,
-    use_hub_experts: cfg.use_hub_experts,
   })
 }
 

@@ -5,12 +5,14 @@ import { LogPage } from './pages/log'
 import { PromptsPage } from './pages/prompts'
 import { SettingsPage } from './pages/settings'
 import { SkillsPage } from './pages/skills'
+import { TasksPage } from './pages/tasks'
 
 export function App() {
   const key = pageKey()
   const page =
     key === 'prompts' ? <PromptsPage />
     : key === 'agents' ? <AgentsPage />
+    : key === 'tasks' ? <TasksPage />
     : key === 'chat' ? <ChatPage />
     : key === 'settings' ? <SettingsPage />
     : key === 'log' ? <LogPage />

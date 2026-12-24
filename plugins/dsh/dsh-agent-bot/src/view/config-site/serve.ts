@@ -17,6 +17,7 @@ export const FILES: Record<string, string> = {
   skills: 'skills.html',
   prompts: 'prompts.html',
   agents: 'agents.html',
+  tasks: 'tasks.html',
   chat: 'chat.html',
   settings: 'settings.html',
   log: 'log.html',

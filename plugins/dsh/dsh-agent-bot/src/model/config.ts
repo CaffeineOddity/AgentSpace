@@ -104,6 +104,12 @@ export const DEFAULT_SKILL_APPLY: SkillApplyConfig = {
   claudecode: { global: '~/.claude/skills', workspace: '{workspace}/.claude/skills' },
 }
 
+/** 单 Agent 专属模型（缺省跟随 DSH 全局默认模型）。 */
+export interface AgentModelConfig {
+  provider: string
+  model: string
+}
+
 /** 一个智能体。 */
 export interface AgentConfig {
   id: string
@@ -124,6 +130,8 @@ export interface AgentConfig {
   concurrency: Concurrency
   /** true：被 dispatch_expert / 直连 / 直 @ 时必须带已存在的绝对路径 target_workspace。会话 cwd 仍是 workspace。 */
   needs_target_workspace: boolean
+  /** 可选专属模型；省略则跟随 DSH 全局默认模型。 */
+  model?: AgentModelConfig
   sessions: Record<string, SessionSlot>
 }
 
@@ -140,6 +148,10 @@ export interface AgentBotFileConfig {
   patrol_interval_minutes: number
   /** 专家清单来源：true=中枢全集（路线 b）；false=群快照（Provider listGroupAgents）。 */
   use_hub_experts: boolean
+  /** 默认团队大脑 agent id（如内置 ceo）。缺省不写盘。 */
+  default_agent_id?: string
+  /** 是否已完成首次内置 CEO 引导（防止用户主动删除后被强行重建）。 */
+  builtin_ceo_bootstrapped?: boolean
 }
 
 /** 扫描产物 skills-map.json；不进 config.json。 */
@@ -263,6 +275,8 @@ export function loadConfig(): AgentBotFileConfig {
     pending_questionnaire_max_days: core.pending_questionnaire_max_days,
     patrol_interval_minutes: core.patrol_interval_minutes,
     use_hub_experts: core.use_hub_experts,
+    default_agent_id: core.default_agent_id,
+    builtin_ceo_bootstrapped: core.builtin_ceo_bootstrapped,
     skill_groups: existsSync(groupsPath) ? readJsonFile(groupsPath) : core.skill_groups,
     prompts: existsSync(promptsPath) ? readJsonFile(promptsPath) : core.prompts,
     agents: existsSync(agentsPath) ? readJsonFile(agentsPath) : core.agents,
@@ -282,6 +296,8 @@ export function saveConfig(data: AgentBotFileConfig): void {
     pending_questionnaire_max_days: normalized.pending_questionnaire_max_days,
     patrol_interval_minutes: normalized.patrol_interval_minutes,
     use_hub_experts: normalized.use_hub_experts,
+    ...(normalized.default_agent_id !== undefined ? { default_agent_id: normalized.default_agent_id } : {}),
+    ...(normalized.builtin_ceo_bootstrapped === true ? { builtin_ceo_bootstrapped: true } : {}),
   })
   writeJsonFile(skillGroupsFilePath(), normalized.skill_groups)
   writeJsonFile(promptsFilePath(), normalized.prompts)
@@ -365,6 +381,10 @@ export function normalize(raw: unknown): AgentBotFileConfig {
   const d = defaultConfig()
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return d
   const o = raw as Record<string, unknown>
+  const defaultAgentId = typeof o.default_agent_id === 'string' && o.default_agent_id.trim() !== ''
+    ? o.default_agent_id.trim()
+    : undefined
+  const bootstrapped = o.builtin_ceo_bootstrapped === true
   return {
     skill_roots: stringArray(o.skill_roots),
     skill_groups: normalizeSkillGroups(o.skill_groups),
@@ -375,6 +395,8 @@ export function normalize(raw: unknown): AgentBotFileConfig {
       parsePendingQuestionnaireMaxDays(o.pending_questionnaire_max_days) ?? d.pending_questionnaire_max_days,
     patrol_interval_minutes: parsePatrolIntervalMinutes(o.patrol_interval_minutes) ?? d.patrol_interval_minutes,
     use_hub_experts: parseUseHubExperts(o.use_hub_experts),
+    ...(defaultAgentId !== undefined ? { default_agent_id: defaultAgentId } : {}),
+    ...(bootstrapped ? { builtin_ceo_bootstrapped: true } : {}),
   }
 }
 
@@ -418,6 +440,7 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
     const o = item as Record<string, unknown>
     const id = typeof o.id === 'string' ? o.id : ''
     if (id === '') continue
+    const model = parseAgentModel(o.model)
     out.push({
       id,
       name: typeof o.name === 'string' ? o.name : '',
@@ -434,6 +457,7 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
       session_timeout_minutes: parseSessionTimeoutMinutes(o.session_timeout_minutes),
       concurrency: parseConcurrency(o.concurrency),
       needs_target_workspace: o.needs_target_workspace === true,
+      ...(model !== undefined ? { model } : {}),
       sessions: normalizeSessions(o.sessions),
     })
   }
@@ -444,6 +468,16 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
 export function parsePermissionMode(raw: unknown): PermissionMode {
   if (raw === 'danger-full-access' || raw === 'workspace-write' || raw === 'read-only') return raw
   return DEFAULT_PERMISSION_MODE
+}
+
+/** 解析单 Agent 专属模型（provider + model 均非空才生效；否则返回 undefined 跟随全局默认）。 */
+export function parseAgentModel(raw: unknown): AgentModelConfig | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const o = raw as Record<string, unknown>
+  const provider = typeof o.provider === 'string' ? o.provider.trim() : ''
+  const model = typeof o.model === 'string' ? o.model.trim() : ''
+  if (provider === '' || model === '') return undefined
+  return { provider, model }
 }
 
 /** 合法注入位置保留；缺字段或非法回退系统提示词。 */

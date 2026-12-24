@@ -7,6 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { watchConfig } from './model/config.js'
+import { ensureBuiltinCeo } from './model/builtin-ceo.js'
 import { listAgents } from './model/agents.js'
 import { appendLog, registerRpcRoute } from './viewmodel/rpc.js'
 import { createAgentBotService, hostServicesFromContext } from './viewmodel/service.js'
@@ -150,6 +151,16 @@ export function apply(ctx: Context, config: AgentBotConfig = {}): void {
     process.env.AGENT_BOT_CONFIG_DIR = config.configDir
   }
 
+  try {
+    const boot = ensureBuiltinCeo()
+    appendLog(
+      'boot',
+      `内置 CEO 引导完成: created=${boot.createdCeo} linked=${boot.linkedCeoSkills} default=${boot.defaultAgentId ?? 'none'}`,
+    )
+  } catch (err) {
+    appendLog('boot', `内置 CEO 引导跳过: ${err instanceof Error ? err.message : String(err)}`)
+  }
+
   const service = createAgentBotService(hostServicesFromContext(ctx))
   ctx.provide('agentBot', service)
   appendLog('boot', 'agent-bot 已启动')
@@ -189,6 +200,9 @@ export function apply(ctx: Context, config: AgentBotConfig = {}): void {
     listProviders: () => service.listProviders(),
     localAsk: (rawInput: string, sessionKey?: string) => service.localAsk(rawInput, sessionKey),
     drainLocalInbox: (sessionKey: string) => service.drainLocalInbox(sessionKey),
+    listModels: () => service.listModels(),
+    reconcileAll: () => service.reconcileAll(),
+    proactiveAsk: (req) => service.proactiveAsk(req),
   })
   const disposePage = registerConfigSite(ctx)
   const disposeTool = tools ? registerAgentAskTool(tools, service) : undefined

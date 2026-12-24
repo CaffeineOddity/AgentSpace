@@ -19,6 +19,7 @@ import {
   copySkillApply,
   loadConfig,
   loadSkillsMap,
+  parseAgentModel,
   parsePatrolIntervalMinutes,
   parsePendingQuestionnaireMaxDays,
   parsePermissionMode,
@@ -27,10 +28,19 @@ import {
   type PromptConfig,
   type SkillGroupConfig,
 } from '../model/config.js'
+import { appendPersistedLog, readPersistedLogs, type LogKind } from '../model/log-store.js'
 import { listPrompts, savePrompts, type PromptListItem } from '../model/prompts.js'
 import { pickNativeDirectory, runNativeCommand } from '../model/pick-directory.js'
 import { listDirectories, listSkillGroups, listSkills, saveSkillGroups, saveSkillRoots, scanSkills } from '../model/skills.js'
-import type { AgentOutboundMessage, AgentChannelProviderInfo } from '../types.js'
+import { listBindings, unbindSession } from '../model/teamwork/binding.js'
+import { listTasksIn, moveTask, readTask } from '../model/teamwork/task-board.js'
+import type {
+  AgentChannelProviderInfo,
+  AgentOutboundMessage,
+  AgentProactiveAskRequest,
+  AgentProactiveAskResponse,
+  LlmModelCatalog,
+} from '../types.js'
 
 /** RPC 应答信封。 */
 export interface AgentBotRpcResponse {
@@ -46,6 +56,12 @@ export interface AgentBotRpcHost {
   localAsk(rawInput: string, sessionKey?: string): Promise<{ messages: AgentOutboundMessage[]; error?: string }>
   /** 取走该网页对话待发的异步消息（问卷 / 进度 / 提醒）。缺省视为无。 */
   drainLocalInbox?(sessionKey: string): AgentOutboundMessage[]
+  /** 列出宿主当前可用 LLM provider/model 清单。 */
+  listModels?(): Promise<LlmModelCatalog>
+  /** 手动触发巡检复核（看板一键重试/复核）。 */
+  reconcileAll?(): Promise<void>
+  /** 主动触发一轮任务（管理台测试 / 定时联动）。 */
+  proactiveAsk?(req: AgentProactiveAskRequest): Promise<AgentProactiveAskResponse>
   /** 打开系统选文件夹；未注入则走本机 osascript/zenity。测试注入假实现。 */
   pickDirectory?(): Promise<string | null>
 }
@@ -55,11 +71,12 @@ const bootLog: string[] = []
 const askLog: string[] = []
 const scanLog: string[] = []
 
-/** 追加配置站日志尾。kind 对应 log 页三栏。 */
-export function appendLog(kind: 'boot' | 'ask' | 'scan' | 'deliver' | 'patrol', line: string): void {
+/** 追加配置站日志尾并同步持久化到 logs/agent-bot.jsonl。 */
+export function appendLog(kind: LogKind, line: string): void {
   const bucket = kind === 'boot' ? bootLog : kind === 'ask' ? askLog : scanLog
   bucket.push(line)
   if (bucket.length > LOG_LIMIT) bucket.splice(0, bucket.length - LOG_LIMIT)
+  appendPersistedLog(kind, line)
 }
 
 /** 测试用：清空日志尾。 */
@@ -173,6 +190,7 @@ function parseAgentWrite(payload: Record<string, unknown>): AgentWrite {
     session_timeout_minutes: timeout,
     concurrency: payload.concurrency === 'concurrent' ? 'concurrent' : 'serial',
     needs_target_workspace: asBool(payload.needs_target_workspace, false),
+    model: parseAgentModel(payload.model),
   }
 }
 
@@ -225,6 +243,76 @@ export async function handleRpc(
       }
       case 'listAgents':
         return { ok: true, value: listAgents() }
+      case 'listModels': {
+        const catalog = host.listModels ? await host.listModels() : { defaultModel: null, providers: [] }
+        return { ok: true, value: catalog }
+      }
+      case 'listTasks': {
+        const sortDesc = <T extends { createdAt: number }>(list: T[]) => [...list].sort((a, b) => b.createdAt - a.createdAt)
+        return {
+          ok: true,
+          value: {
+            running: sortDesc(listTasksIn('running')),
+            done: sortDesc(listTasksIn('done')),
+            cancel: sortDesc(listTasksIn('cancel')),
+          },
+        }
+      }
+      case 'cancelTask': {
+        const taskId = asString(asRecord(payload).taskId).trim()
+        if (taskId === '') return { ok: false, error: 'bad-request: taskId 必填' }
+        const existing = readTask('running', taskId)
+        if (existing === undefined) return { ok: false, error: `任务不在 running/ 中: ${taskId}` }
+        moveTask('running', 'cancel', taskId)
+        for (const b of listBindings()) {
+          if (b.taskId === taskId) unbindSession(b.sessionId)
+        }
+        appendLog('patrol', `人工取消任务 ${taskId}（已移至 cancel/ 并解绑会话）`)
+        return { ok: true, value: { cancelled: true, taskId } }
+      }
+      case 'reconcileTask': {
+        const taskId = asString(asRecord(payload).taskId).trim()
+        if (host.reconcileAll) await host.reconcileAll()
+        appendLog('patrol', `手动触发任务复核${taskId ? ` (${taskId})` : ''}`)
+        return { ok: true, value: { reconciled: true, taskId } }
+      }
+      case 'listLogs': {
+        const p = asRecord(payload)
+        const rawKind = asString(p.kind).trim()
+        const kind = rawKind === 'boot' || rawKind === 'ask' || rawKind === 'scan' || rawKind === 'deliver' || rawKind === 'patrol'
+          ? rawKind
+          : undefined
+        const rawLimit = Number(p.limit)
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 200
+        return { ok: true, value: { logs: readPersistedLogs({ kind, limit }) } }
+      }
+      case 'proactiveAsk': {
+        if (!host.proactiveAsk) return { ok: false, error: 'proactiveAsk 服务不可用' }
+        const p = asRecord(payload)
+        const prompt = asString(p.prompt).trim()
+        if (prompt === '') return { ok: false, error: 'bad-request: prompt 必填' }
+        const deliverRaw = p.deliverTo
+        let deliverTo: AgentProactiveAskRequest['deliverTo']
+        if (typeof deliverRaw === 'object' && deliverRaw !== null && !Array.isArray(deliverRaw)) {
+          const d = deliverRaw as Record<string, unknown>
+          const providerId = asString(d.providerId).trim()
+          const rawParts = asRecord(d.sessionParts)
+          const sessionParts: Record<string, string> = {}
+          for (const [k, v] of Object.entries(rawParts)) {
+            if (typeof v === 'string' && v.trim() !== '') sessionParts[k] = v.trim()
+          }
+          if (providerId !== '' && Object.keys(sessionParts).length > 0) {
+            deliverTo = { providerId, sessionParts, sender: asString(d.sender).trim() || undefined }
+          }
+        }
+        const res = await host.proactiveAsk({
+          agentId: asString(p.agentId).trim() || undefined,
+          prompt,
+          sessionKey: asString(p.sessionKey).trim() || undefined,
+          deliverTo,
+        })
+        return { ok: true, value: res }
+      }
       case 'ask': {
         // 本地对话页入口：用内置 local provider 调 ask（localAsk 解析 + 展平 pending）。
         const p = asRecord(payload)
@@ -268,6 +356,7 @@ export async function handleRpc(
             pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
             patrol_interval_minutes: cfg.patrol_interval_minutes,
             use_hub_experts: cfg.use_hub_experts,
+            default_agent_id: cfg.default_agent_id ?? '',
             configDir: configDirPath(),
             providers: host.listProviders(),
           },
@@ -290,19 +379,32 @@ export async function handleRpc(
         }
         const hubRaw = p.use_hub_experts
         const hub = hubRaw === undefined ? cfg.use_hub_experts : (hubRaw === true || hubRaw === 'true')
+        let defaultAgentId = cfg.default_agent_id
+        if (p.default_agent_id !== undefined) {
+          const nextDefault = asString(p.default_agent_id).trim()
+          if (nextDefault === '') {
+            defaultAgentId = undefined
+          } else if (cfg.agents.some((a) => a.id === nextDefault)) {
+            defaultAgentId = nextDefault
+          } else {
+            return { ok: false, error: `bad-request: 未知默认 agent ${nextDefault}` }
+          }
+        }
         saveConfig({
-          skill_roots: cfg.skill_roots,
-          skill_groups: cfg.skill_groups,
-          prompts: cfg.prompts,
-          agents: cfg.agents,
-          skill_apply: cfg.skill_apply,
+          ...cfg,
           pending_questionnaire_max_days: days,
           patrol_interval_minutes: patrolMinutes,
           use_hub_experts: hub,
+          default_agent_id: defaultAgentId,
         })
         return {
           ok: true,
-          value: { saved: true, pending_questionnaire_max_days: days, patrol_interval_minutes: patrolMinutes },
+          value: {
+            saved: true,
+            pending_questionnaire_max_days: days,
+            patrol_interval_minutes: patrolMinutes,
+            default_agent_id: defaultAgentId ?? '',
+          },
         }
       }
       case 'status':

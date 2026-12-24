@@ -7,6 +7,7 @@ const NAV = [
   { href: '/agent-bot/skills', label: 'Skills' },
   { href: '/agent-bot/prompts', label: 'Prompts' },
   { href: '/agent-bot/agents', label: 'Agents' },
+  { href: '/agent-bot/tasks', label: '任务看板' },
   { href: '/agent-bot/chat', label: '对话' },
   { href: '/agent-bot/settings', label: '全局设置' },
   { href: '/agent-bot/log', label: '日志' },

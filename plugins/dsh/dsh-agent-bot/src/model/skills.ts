@@ -217,14 +217,8 @@ export function listDirectories(rawPath: string): DirectoryListResult {
 export function saveSkillRoots(skillRoots: string[]): void {
   const cfg = loadConfig()
   saveConfig({
+    ...cfg,
     skill_roots: uniqueSkillRoots(skillRoots),
-    skill_groups: cfg.skill_groups,
-    prompts: cfg.prompts,
-    agents: cfg.agents,
-    skill_apply: cfg.skill_apply,
-    pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
-    patrol_interval_minutes: cfg.patrol_interval_minutes,
-    use_hub_experts: cfg.use_hub_experts,
   })
 }
 
@@ -411,14 +405,9 @@ function persistGroups(groups: Record<string, SkillGroupConfig>): void {
     sessions: { ...agent.sessions },
   }))
   const next: AgentBotFileConfig = {
-    skill_roots: cfg.skill_roots,
+    ...cfg,
     skill_groups: groups,
-    prompts: cfg.prompts,
     agents,
-    skill_apply: cfg.skill_apply,
-    pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
-    patrol_interval_minutes: cfg.patrol_interval_minutes,
-    use_hub_experts: cfg.use_hub_experts,
   }
   saveConfig(next)
 }

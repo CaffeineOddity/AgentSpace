@@ -5,7 +5,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveAgentLifecycle } from './ask.js'
-import { DEFAULT_PERMISSION_MODE, parsePermissionMode, type PermissionMode } from './config.js'
+import { DEFAULT_PERMISSION_MODE, parseAgentModel, parsePermissionMode, type AgentModelConfig, type PermissionMode } from './config.js'
 import { UNKNOWN_PROMPT_VARIABLE_FALLBACK, unknownPromptVariableNames } from './prompts.js'
 
 /** agents 服务最小面。 */
@@ -56,6 +56,13 @@ export interface WorkspaceRegistryLike {
   create?(path: string, title?: string): Promise<WorkspaceLike>
 }
 
+/** 宿主 LLM 模型目录最小面（duck-type @deepseek-ai/dsh-llm）。 */
+export interface LlmDirectoryLike {
+  listProviders?(): Array<{ id: string; name: string }>
+  listConfigurableProviders?(): Array<{ provider: string; displayName: string }>
+  listModels?(provider: string): Promise<Array<{ id: string; name: string }>>
+}
+
 /** 宿主服务袋。Model 不直接拿 Context。 */
 export interface HostServices {
   agents(): AgentsService | undefined
@@ -64,6 +71,8 @@ export interface HostServices {
   sessionPersistence(): { list(): Promise<Array<{ id: string }>> } | undefined
   sessions(): { get?(id: string): unknown } | undefined
   workspaceRegistry(): WorkspaceRegistryLike | undefined
+  /** 可选：宿主 LLM 目录服务，供 Agents 配置页列举可用模型。 */
+  llm?: () => LlmDirectoryLike | undefined
   /** 可选：agent 会话 setup 时挂载 scoped 看板工具。缺省不注册工具。 */
   toolsMount?: () => ToolsMountHook | undefined
 }
@@ -78,6 +87,8 @@ export interface EnsureAgentInput {
   promptText: string
   variables: Record<string, string>
   permissionMode: PermissionMode
+  /** 可选单 agent 专属模型；省略时跟随宿主 agentDefaultModel。 */
+  model?: AgentModelConfig
   /**
    * 挂进 cwd 对应工作区后是否改标题。缺省改成 `agent_<名>`。
    * 仅当 cwd 不是该 agent 的 workspace、不能改别人的工作区标题时才关。直连不再走这条。
@@ -217,8 +228,11 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
       return live
     }
 
-    const sel = host.agentDefaultModel()?.currentSelection() ?? {}
-    if (!sel.provider || !sel.model) {
+    const explicitModel = parseAgentModel(input.model)
+    const fallbackSel = host.agentDefaultModel()?.currentSelection() ?? {}
+    const provider = explicitModel?.provider ?? fallbackSel.provider
+    const model = explicitModel?.model ?? fallbackSel.model
+    if (!provider || !model) {
       throw new Error('agent-bot: 未配置默认模型（settings.yaml 的 agent-default-model）')
     }
 
@@ -230,7 +244,7 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
     const mount = hooksMount
 
     const opts = {
-      agentOptions: { provider: sel.provider, model: sel.model },
+      agentOptions: { provider, model },
       setup: async (agentCtx: Context): Promise<void> => {
         const presets = host.agentPresets()
         if (presets?.mount) await presets.mount(agentCtx, 'standard')

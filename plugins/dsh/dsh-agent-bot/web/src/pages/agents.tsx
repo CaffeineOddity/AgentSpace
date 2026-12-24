@@ -12,6 +12,7 @@ import { Field } from '@ui/components/field'
 import { rpc } from '../api'
 import { pickDirectory } from '../directory'
 
+type AgentModel = { provider: string; model: string }
 type Agent = {
   id: string
   name: string
@@ -28,6 +29,11 @@ type Agent = {
   permission_mode?: string
   concurrency?: string
   needs_target_workspace?: boolean
+  model?: AgentModel
+}
+type ModelCatalog = {
+  defaultModel: AgentModel | null
+  providers: { id: string; name: string; models: { id: string; name: string }[] }[]
 }
 type Prompt = { name: string }
 type Group = { id: string; name: string }
@@ -68,7 +74,21 @@ function workspaceTargets(apply: Apply) {
 const empty = {
   name: '', slug: '', description: '', workspace: '', prompt: '', placement: 'system', groups: [] as string[],
   append: true, reuse: true, bySender: false, timeout: '30', permission: 'danger-full-access',
-  concurrency: 'serial', needsTarget: false,
+  concurrency: 'serial', needsTarget: false, modelKey: '',
+}
+
+function encodeModelKey(model?: AgentModel | null): string {
+  if (!model || !model.provider || !model.model) return ''
+  return `${model.provider}\t${model.model}`
+}
+
+function decodeModelKey(key: string): AgentModel | undefined {
+  const tab = key.indexOf('\t')
+  if (tab <= 0) return undefined
+  const provider = key.slice(0, tab).trim()
+  const model = key.slice(tab + 1).trim()
+  if (!provider || !model) return undefined
+  return { provider, model }
 }
 
 export function AgentsPage() {
@@ -76,6 +96,7 @@ export function AgentsPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([])
   const [groups, setGroups] = useState<Record<string, Group>>({})
   const [apply, setApply] = useState<Apply>({})
+  const [catalog, setCatalog] = useState<ModelCatalog>({ defaultModel: null, providers: [] })
   const [open, setOpen] = useState(false)
   const [editId, setEditId] = useState('')
   const [form, setForm] = useState(empty)
@@ -84,16 +105,20 @@ export function AgentsPage() {
   const [draftGroups, setDraftGroups] = useState<string[]>([])
 
   async function load() {
-    const [la, lp, ls] = await Promise.all([
+    const [la, lp, ls, lm] = await Promise.all([
       rpc<Agent[] | { agents: Agent[] }>('listAgents'),
       rpc<Prompt[] | { prompts: Prompt[] }>('listPrompts', { query: '' }),
       rpc<{ skill_groups?: Record<string, Group>; skill_apply?: Apply }>('list'),
+      rpc<ModelCatalog>('listModels'),
     ])
     if (la.ok && la.value) setAgents(Array.isArray(la.value) ? la.value : la.value.agents || [])
     if (lp.ok && lp.value) setPrompts(Array.isArray(lp.value) ? lp.value : lp.value.prompts || [])
     if (ls.ok && ls.value) {
       setGroups(ls.value.skill_groups || {})
       setApply(ls.value.skill_apply || {})
+    }
+    if (lm.ok && lm.value) {
+      setCatalog({ defaultModel: lm.value.defaultModel ?? null, providers: lm.value.providers || [] })
     }
   }
   useEffect(() => { void load() }, [])
@@ -114,6 +139,7 @@ export function AgentsPage() {
       permission: agent.permission_mode || 'danger-full-access',
       concurrency: agent.concurrency === 'concurrent' ? 'concurrent' : 'serial',
       needsTarget: !!agent.needs_target_workspace,
+      modelKey: encodeModelKey(agent.model),
     } : empty)
     const opts = workspaceTargets(apply)
     setToolKey(opts[0] ? opts[0].tool + '\t' + opts[0].slot : '')
@@ -130,6 +156,7 @@ export function AgentsPage() {
       session_by_sender: form.bySender, permission_mode: form.permission,
       session_timeout_minutes: Number(form.timeout), concurrency: form.concurrency,
       needs_target_workspace: form.needsTarget,
+      model: decodeModelKey(form.modelKey),
     })
     if (!r.ok) { toast.error(r.error || '保存失败'); return }
     const dropped = r.value?.droppedSkillGroupIds || []
@@ -171,10 +198,13 @@ export function AgentsPage() {
         {agents.length === 0 ? <p className="p-6 text-sm text-muted-foreground">暂无智能体。点「添加智能体」创建。</p> : agents.map((a) => (
           <div key={a.id} className="flex flex-wrap items-start gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">
-              <b>{a.name}</b>
+              <div className="flex flex-wrap items-center gap-2">
+                <b>{a.name}</b>
+                {a.model ? <Badge variant="outline" className="font-mono text-xs">{a.model.provider}/{a.model.model}</Badge> : null}
+              </div>
               {a.description ? <p className="text-sm text-muted-foreground">{a.description}</p> : null}
               <div className="mt-1 flex flex-wrap gap-1">{(a.skill_groups || []).map((id) => <Badge key={id} variant="secondary">{groups[id]?.name || id}</Badge>)}</div>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">workspace: {a.workspace || '—'} · prompt: {(a.prompt || '').trim() ? a.prompt + '(system)' : 'default(system)'} · {PERM[a.permission_mode || ''] || a.permission_mode} · 会话: {a.reuse_session !== false ? '续接' : '不复用'}{a.session_by_sender ? '/按人' : ''}{a.reuse_session !== false && a.session_timeout_minutes ? '/' + a.session_timeout_minutes + 'min' : ''}{a.concurrency === 'concurrent' ? ' · 并发' : ''}{a.needs_target_workspace ? ' · 需目标目录' : ''}</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">workspace: {a.workspace || '—'} · prompt: {(a.prompt || '').trim() ? a.prompt + '(system)' : 'default(system)'} · 模型: {a.model ? `${a.model.provider}/${a.model.model}` : '跟随全局默认'} · {PERM[a.permission_mode || ''] || a.permission_mode} · 会话: {a.reuse_session !== false ? '续接' : '不复用'}{a.session_by_sender ? '/按人' : ''}{a.reuse_session !== false && a.session_timeout_minutes ? '/' + a.session_timeout_minutes + 'min' : ''}{a.concurrency === 'concurrent' ? ' · 并发' : ''}{a.needs_target_workspace ? ' · 需目标目录' : ''}</p>
             </div>
             <Button variant="ghost" onClick={() => openEditor(a)}>编辑</Button>
             <Button variant="ghost" className="text-destructive" onClick={() => void remove(a)}>删除</Button>
@@ -209,6 +239,25 @@ export function AgentsPage() {
               <NativeSelect value={form.placement} disabled={!form.prompt} onChange={(e) => set('placement', e.target.value)}>
                 <option value="system">系统提示词</option>
                 <option value="user">追加到用户对话</option>
+              </NativeSelect>
+            </Field>
+            <Field label="专属模型" hint="留空跟随 DSH 全局默认模型；切换后对新建或重建会话生效。">
+              <NativeSelect value={form.modelKey} onChange={(e) => set('modelKey', e.target.value)}>
+                <option value="">
+                  跟随 DSH 全局默认{catalog.defaultModel ? ` (${catalog.defaultModel.provider}/${catalog.defaultModel.model})` : ''}
+                </option>
+                {form.modelKey && !catalog.providers.some((p) => p.models.some((m) => `${p.id}\t${m.id}` === form.modelKey)) ? (
+                  <option value={form.modelKey}>当前配置: {form.modelKey.replace('\t', '/')}</option>
+                ) : null}
+                {catalog.providers.filter((p) => p.models.length > 0).map((p) => (
+                  <optgroup key={p.id} label={p.name ? `${p.name} (${p.id})` : p.id}>
+                    {p.models.map((m) => (
+                      <option key={`${p.id}\t${m.id}`} value={`${p.id}\t${m.id}`}>
+                        {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </NativeSelect>
             </Field>
             <div className="grid gap-2 rounded-lg border p-3">

@@ -35,7 +35,10 @@ import type {
   AgentChannelProviderRegistration,
   AgentDeliverRequest,
   AgentOutboundMessage,
+  AgentProactiveAskRequest,
+  AgentProactiveAskResponse,
   AgentSummary,
+  LlmModelCatalog,
 } from '../types.js'
 
 function toSummary(agent: { id: string; name: string; slug?: string; description: string; workspace: string }): AgentSummary {
@@ -57,6 +60,7 @@ export function emptyHostServices(): HostServices {
     sessionPersistence: () => undefined,
     sessions: () => undefined,
     workspaceRegistry: () => undefined,
+    llm: () => undefined,
     toolsMount: () => undefined,
   }
 }
@@ -70,6 +74,7 @@ export function hostServicesFromContext(ctx: { get(name: string): unknown }): Ho
     sessionPersistence: () => ctx.get('sessionPersistence') as ReturnType<HostServices['sessionPersistence']>,
     sessions: () => ctx.get('sessions') as ReturnType<HostServices['sessions']>,
     workspaceRegistry: () => ctx.get('workspaceRegistry') as ReturnType<HostServices['workspaceRegistry']>,
+    llm: () => ctx.get('llm') as ReturnType<NonNullable<HostServices['llm']>>,
     toolsMount: () => undefined,
   }
 }
@@ -351,6 +356,110 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
     return info?.deliver
   }
 
+  async function runAsk(req: AgentAskRequest, forceSync: boolean): Promise<AgentAskResponse> {
+    const prepared = prepareAsk(req, new Set(providers.keys()))
+    const queued = directAskPlacement(prepared.agent, req.targetWorkspace)
+    const queuedKey = prepared.sessionKey + queued.sessionKeySuffix
+    return enqueueHoldPending(queue, prepared.agent.id, queuedKey, prepared.agent.reuse_session, async () => {
+      const live = getAgentConfig(prepared.agent.id)
+      if (live === undefined) throw new Error(`agent-bot: 未知 agent ${prepared.agent.id}`)
+      const placement = directAskPlacement(live, req.targetWorkspace)
+      const current = { ...prepared, agent: live, sessionKey: prepared.sessionKey + placement.sessionKeySuffix }
+      const routed = placement.targetWorkspace !== ''
+        ? { sessionKey: current.sessionKey }
+        : routeInbound(live.id, current.sessionKey, req.meta.providerId, req.meta.sessionParts, req.meta.sender)
+      let sessionKey = routed.sessionKey
+      let decision: { sessionId: string }
+      if (routed.taskId !== undefined) {
+        const slot = live.sessions[sessionKey]
+        const archived = slot === undefined ? false : runtime.isArchived(slot.sessionId)
+        decision = archived || slot === undefined || slot.sessionId === ''
+          ? { sessionId: randomUUID() }
+          : { sessionId: slot.sessionId }
+        touchSession(live.id, sessionKey, decision.sessionId, Date.now(), '')
+      } else {
+        const slot = live.sessions[sessionKey]
+        const archived = slot === undefined ? false : runtime.isArchived(slot.sessionId)
+        decision = planSession({ ...current, sessionKey }, archived, Date.now(), randomUUID())
+        sessionKey = current.sessionKey
+      }
+      const promptText = promptTextFor(live.id, live.prompt, live.skill_groups, live.prompt_append_skills)
+      const values = variableValues(req, sessionKey)
+      if (placement.targetWorkspace !== '') values.target_workspace = placement.targetWorkspace
+      const caller = (req.meta.sessionParts.session ?? '').trim()
+      if (isCrossSessionHandoff(caller, decision.sessionId, callerIsAgentSession(caller))) {
+        ensureHandoffJob({
+          expertId: live.id,
+          expertName: live.name,
+          expertSessionId: decision.sessionId,
+          sender: req.meta.sender,
+          providerId: req.meta.providerId,
+          sessionParts: req.meta.sessionParts,
+          originContext: req.context,
+          target: placement.targetWorkspace,
+          groupSnapshot: groupSnapshotFor(req.meta.providerId, req.meta.sessionParts, live.id),
+        })
+      }
+      const boardCtx = boardContextFor(live, req.meta.providerId, req.meta.sessionParts)
+      const boundBefore = routed.taskId ?? boundTaskId(decision.sessionId)
+      const pendingBefore = boundBefore === undefined
+        ? undefined
+        : readTaskModel('running', boundBefore)?.pendingHuman?.askedAt
+      rememberInbound(decision.sessionId, {
+        sender: req.meta.sender,
+        providerId: req.meta.providerId,
+        sessionParts: req.meta.sessionParts,
+        originContext: req.context,
+        groupSnapshot: groupSnapshotFor(req.meta.providerId, req.meta.sessionParts, live.id),
+      })
+      const promptTextForAgent = live.prompt_placement === 'user' ? '' : promptText
+      const agent = await runtime.ensureAgent({
+        sessionId: decision.sessionId,
+        cwd: placement.cwd,
+        agentId: live.id,
+        agentName: live.name,
+        promptText: promptTextForAgent,
+        variables: { ...values, ...boardCtx.variables },
+        permissionMode: live.permission_mode,
+        model: live.model,
+      })
+      const followupContext =
+        live.prompt_placement === 'user'
+          ? appendPromptToUserContext(req.context, promptText, values)
+          : req.context
+      const contextWithBoard = boardCtx.text === '' ? followupContext : `${followupContext}\n\n${boardCtx.text}`
+      const contextForAgent = placement.notice === '' ? contextWithBoard : `${contextWithBoard}\n\n${placement.notice}`
+      const canPush = !forceSync && providers.get(req.meta.providerId)?.deliver !== undefined
+      if (canPush) {
+        const firstSeq = await startFollowupTurn(agent, contextForAgent)
+        void pushRoundResult(agent, req, decision.sessionId, firstSeq, boundBefore, pendingBefore)
+        touchSession(
+          live.id,
+          sessionKey,
+          decision.sessionId,
+          Date.now(),
+          promptFingerprintFor(live.prompt, live.prompt_placement, live.skill_groups, live.prompt_append_skills),
+        )
+        return {
+          messages: [{ kind: 'text', text: `已接，正在处理（agent「${live.name}」）`, url: '', atUserIds: [], atAll: false }],
+          pending: null,
+        }
+      }
+      const result = await settleAskRound(agent, contextForAgent, 0)
+      touchSession(
+        live.id,
+        sessionKey,
+        decision.sessionId,
+        Date.now(),
+        promptFingerprintFor(live.prompt, live.prompt_placement, live.skill_groups, live.prompt_append_skills),
+      )
+      clearAnsweredPending(boundBefore, pendingBefore)
+      finishSelfDoneHandoff(decision.sessionId)
+      service_notifyIdle(decision.sessionId)
+      return result
+    })
+  }
+
   return {
     listAgents() {
       return listAgentConfigs().map(toSummary)
@@ -359,6 +468,42 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
       const found = getAgentConfig(id)
       if (found === undefined) return undefined
       return toSummary(found)
+    },
+    getDefaultAgent() {
+      const cfg = loadConfig()
+      if (cfg.default_agent_id !== undefined) {
+        const byDefault = cfg.agents.find((a) => a.id === cfg.default_agent_id)
+        if (byDefault !== undefined) return toSummary(byDefault)
+      }
+      const byCeo = cfg.agents.find((a) => a.id === 'ceo')
+      if (byCeo !== undefined) return toSummary(byCeo)
+      const first = cfg.agents[0]
+      return first === undefined ? undefined : toSummary(first)
+    },
+    async listModels(): Promise<LlmModelCatalog> {
+      const sel = host.agentDefaultModel()?.currentSelection() ?? {}
+      const defaultModel = sel.provider && sel.model ? { provider: sel.provider, model: sel.model } : null
+      const llm = host.llm?.()
+      if (llm === undefined) return { defaultModel, providers: [] }
+      const directory = new Map<string, string>()
+      for (const p of llm.listProviders?.() ?? []) directory.set(p.id, p.name || p.id)
+      for (const p of llm.listConfigurableProviders?.() ?? []) {
+        if (!directory.has(p.provider)) directory.set(p.provider, p.displayName || p.provider)
+      }
+      const providers = await Promise.all(
+        [...directory.entries()].map(async ([id, name]) => {
+          try {
+            const models = (await llm.listModels?.(id)) ?? []
+            return { id, name, models: models.map((m) => ({ id: m.id, name: m.name || m.id })) }
+          } catch {
+            return { id, name, models: [] }
+          }
+        }),
+      )
+      return { defaultModel, providers }
+    },
+    async reconcileAll(): Promise<void> {
+      await patrol.tickOnce()
     },
     drainLocalInbox(sessionKey: string): AgentOutboundMessage[] {
       const key = sessionKey === '' ? 'local' : sessionKey
@@ -415,125 +560,59 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
       }
     },
     async ask(req: AgentAskRequest): Promise<AgentAskResponse> {
-      const prepared = prepareAsk(req, new Set(providers.keys()))
-      const queued = directAskPlacement(prepared.agent, req.targetWorkspace)
-      const queuedKey = prepared.sessionKey + queued.sessionKeySuffix
-      return enqueueHoldPending(queue, prepared.agent.id, queuedKey, prepared.agent.reuse_session, async () => {
-        const live = getAgentConfig(prepared.agent.id)
-        if (live === undefined) throw new Error(`agent-bot: 未知 agent ${prepared.agent.id}`)
-        const placement = directAskPlacement(live, req.targetWorkspace)
-        const current = { ...prepared, agent: live, sessionKey: prepared.sessionKey + placement.sessionKeySuffix }
-        // 会话分层：先软路由（可能进「本 agent 在该单的任务槽」），再按该槽的规则定 sessionId
-        // 直连带目标目录时不进旧任务槽：那些槽可能指着 cwd=目标项目的旧会话。
-        // 本轮会话开在专家 workspace，按目标分槽；产出靠 target_workspace，不靠 cwd。
-        const routed = placement.targetWorkspace !== ''
-          ? { sessionKey: current.sessionKey }
-          : routeInbound(live.id, current.sessionKey, req.meta.providerId, req.meta.sessionParts, req.meta.sender)
-        let sessionKey = routed.sessionKey
-        let decision: { sessionId: string }
-        if (routed.taskId !== undefined) {
-          const slot = live.sessions[sessionKey]
-          const archived = slot === undefined ? false : runtime.isArchived(slot.sessionId)
-          decision = archived || slot === undefined || slot.sessionId === ''
-            ? { sessionId: randomUUID() }
-            : { sessionId: slot.sessionId }
-          touchSession(live.id, sessionKey, decision.sessionId, Date.now(), '')
+      return runAsk(req, false)
+    },
+    async proactiveAsk(req: AgentProactiveAskRequest): Promise<AgentProactiveAskResponse> {
+      const prompt = req.prompt.trim()
+      if (prompt === '') throw new Error('agent-bot: proactiveAsk prompt 不可为空')
+      const requestedId = (req.agentId ?? '').trim()
+      const target = requestedId === '' || requestedId === 'default'
+        ? this.getDefaultAgent()
+        : (this.getAgent(requestedId) ?? listAgentConfigs().find((a) => a.slug === requestedId || a.name === requestedId))
+      if (target === undefined) {
+        throw new Error(`agent-bot: proactiveAsk 找不到目标 agent (${requestedId || 'default'})`)
+      }
+      const traceId = (req.traceId ?? '').trim() || randomUUID()
+      const deliverTo = req.deliverTo
+      const sessionKey = (req.sessionKey ?? '').trim() || 'proactive'
+      const sender = deliverTo?.sender?.trim() || 'proactive'
+      const targetProviderId = deliverTo ? deliverTo.providerId.trim() : 'local'
+      const hasTargetProvider = deliverTo !== undefined && providers.has(targetProviderId)
+
+      appendLog('ask', `proactiveAsk(${traceId}) -> ${target.name}(${target.id}) via=${targetProviderId}`)
+      const result = await runAsk({
+        agentId: target.id,
+        context: `系统定时巡检[${sender}]: ${prompt}`,
+        meta: {
+          traceId,
+          providerId: hasTargetProvider ? targetProviderId : 'local',
+          sessionParts: hasTargetProvider ? deliverTo!.sessionParts : { session: sessionKey },
+          sender,
+        },
+      }, true)
+      const all: AgentOutboundMessage[] = [...result.messages]
+      if (result.pending !== null) all.push(...(await result.pending))
+      const text = all.map((m) => m.text).filter((t) => t !== '').join('\n\n')
+      let delivered = false
+      if (deliverTo && all.length > 0) {
+        const deliver = providerDeliver(targetProviderId)
+        if (deliver !== undefined) {
+          await deliver({ sessionParts: deliverTo.sessionParts, messages: all })
+          delivered = true
+          appendLog('deliver', `proactiveAsk(${traceId}) 已推送至 ${targetProviderId}（${all.length} 条）`)
         } else {
-          const slot = live.sessions[sessionKey]
-          const archived = slot === undefined ? false : runtime.isArchived(slot.sessionId)
-          decision = planSession({ ...current, sessionKey }, archived, Date.now(), randomUUID())
-          sessionKey = current.sessionKey
+          appendLog('deliver', `proactiveAsk(${traceId}) 目标通道 ${targetProviderId} 未注册或不支持 deliver，跳过推送`)
         }
-        // 注意：路由**不**自动绑定。绑定只由 LLM 的 open_task 决定（specs/12：任务归属由模型定），
-        // 否则路由判偏后 LLM 想改认另一单会被「本会话已绑定 X，不能同时绑 Y」挡住。
-        const promptText = promptTextFor(live.id, live.prompt, live.skill_groups, live.prompt_append_skills)
-        const values = variableValues(req, sessionKey)
-        if (placement.targetWorkspace !== '') values.target_workspace = placement.targetWorkspace
-        // 会话 A 把活交给专家会话 B：followup 前建 job 并绑定 B。同一会话自己做完不建。
-        const caller = (req.meta.sessionParts.session ?? '').trim()
-        if (isCrossSessionHandoff(caller, decision.sessionId, callerIsAgentSession(caller))) {
-          ensureHandoffJob({
-            expertId: live.id,
-            expertName: live.name,
-            expertSessionId: decision.sessionId,
-            sender: req.meta.sender,
-            providerId: req.meta.providerId,
-            sessionParts: req.meta.sessionParts,
-            originContext: req.context,
-            target: placement.targetWorkspace,
-            groupSnapshot: groupSnapshotFor(req.meta.providerId, req.meta.sessionParts, live.id),
-          })
-        }
-        // 入站包装（specs/12 §入站怎么绑任务）：附本群 running 短摘要，让 LLM 认捡起/新建。
-        const boardCtx = boardContextFor(live, req.meta.providerId, req.meta.sessionParts)
-        // 人的回填：入站前记下"这一轮归属的任务"与待决时间；结束后若待决没被换掉就清掉。
-        // 优先用路由结果（会话可能还没被 open_task 绑定），其次看已绑定任务。
-        const boundBefore = routed.taskId ?? boundTaskId(decision.sessionId)
-        const pendingBefore = boundBefore === undefined
-          ? undefined
-          : readTaskModel('running', boundBefore)?.pendingHuman?.askedAt
-        // 入站上下文（specs/12 §入站怎么绑任务）：记下 sender/providerId/群快照，
-        // 供本轮模型调 open_task 新建任务时取用（工具作用域里本来没有这些）。
-        rememberInbound(decision.sessionId, {
-          sender: req.meta.sender,
-          providerId: req.meta.providerId,
-          sessionParts: req.meta.sessionParts,
-          originContext: req.context,
-          groupSnapshot: groupSnapshotFor(req.meta.providerId, req.meta.sessionParts, live.id),
-        })
-        const promptTextForAgent = live.prompt_placement === 'user' ? '' : promptText
-        const agent = await runtime.ensureAgent({
-          sessionId: decision.sessionId,
-          cwd: placement.cwd,
-          agentId: live.id,
-          agentName: live.name,
-          promptText: promptTextForAgent,
-          variables: { ...values, ...boardCtx.variables },
-          permissionMode: live.permission_mode,
-        })
-        const followupContext =
-          live.prompt_placement === 'user'
-            ? appendPromptToUserContext(req.context, promptText, values)
-            : req.context
-        const contextWithBoard = boardCtx.text === '' ? followupContext : `${followupContext}\n\n${boardCtx.text}`
-        const contextForAgent = placement.notice === '' ? contextWithBoard : `${contextWithBoard}\n\n${placement.notice}`
-        // 出站模式按**通道能力**分档（specs/12 §入站出站）：
-        //   通道有 deliver → 异步：立刻回一条回执，这一轮的产出等回合结束经 deliver 推回去
-        //   通道没 deliver → 同步：一直等到这一轮 idle，不设等待上限
-        const canPush = providers.get(req.meta.providerId)?.deliver !== undefined
-        if (canPush) {
-          const firstSeq = await startFollowupTurn(agent, contextForAgent)
-          // 回合结束后的两件事（清人的回填待决 + 交互兜底）必须放进后台任务：
-          // 异步分支在回合跑完**之前**就返回了，不能在返回路径上做。
-          void pushRoundResult(agent, req, decision.sessionId, firstSeq, boundBefore, pendingBefore)
-          touchSession(
-            live.id,
-            sessionKey,
-            decision.sessionId,
-            Date.now(),
-            promptFingerprintFor(live.prompt, live.prompt_placement, live.skill_groups, live.prompt_append_skills),
-          )
-          return {
-            messages: [{ kind: 'text', text: `已接，正在处理（agent「${live.name}」）`, url: '', atUserIds: [], atAll: false }],
-            pending: null,
-          }
-        }
-        const result = await settleAskRound(agent, contextForAgent, 0)
-        // 落的是**实际用的那条槽**（软路由可能把它放进了任务槽）
-        touchSession(
-          live.id,
-          sessionKey,
-          decision.sessionId,
-          Date.now(),
-          promptFingerprintFor(live.prompt, live.prompt_placement, live.skill_groups, live.prompt_append_skills),
-        )
-        // 人 @ 了 lead 并说完这一轮 → 旧问卷视为已回填（同一 askedAt 才清；换了新问题就保留）
-        clearAnsweredPending(boundBefore, pendingBefore)
-        finishSelfDoneHandoff(decision.sessionId)
-        // 交互兜底：只要还有人跟这单互动，漏掉的事件就能在这一刻补上（不再有周期巡检）
-        service_notifyIdle(decision.sessionId)
-        return result
-      })
+      }
+      return {
+        ok: true,
+        agentId: target.id,
+        agentName: target.name,
+        deliveredVia: targetProviderId,
+        delivered,
+        messages: all,
+        text,
+      }
     },
     async localAsk(rawInput: string, sessionKey = 'local', targetWorkspace?: string): Promise<{ messages: AgentOutboundMessage[]; error?: string }> {
       // rawInput 第一 token = agent 标识（id 精确 / name 精确 / name 大小写不敏感），剩余 = 问题

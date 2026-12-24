@@ -4,6 +4,7 @@ import { Button } from '@ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@ui/components/ui/card'
 import { Input } from '@ui/components/ui/input'
 import { Label } from '@ui/components/ui/label'
+import { NativeSelect } from '@ui/components/ui/native-select'
 import { Switch } from '@ui/components/ui/switch'
 import { rpc } from '../api'
 
@@ -28,19 +29,27 @@ type Settings = {
   pending_questionnaire_max_days?: number
   patrol_interval_minutes?: number
   use_hub_experts?: boolean
+  default_agent_id?: string
   configDir?: string
   providers?: { id: string; label?: string }[]
 }
 
+type AgentOption = { id: string; name: string }
+
 export function SettingsPage() {
   const [data, setData] = useState<Settings>({})
+  const [agents, setAgents] = useState<AgentOption[]>([])
   const [days, setDays] = useState('7')
   const [patrol, setPatrol] = useState('3')
   const [hub, setHub] = useState(true)
+  const [defaultAgentId, setDefaultAgentId] = useState('')
   const [saving, setSaving] = useState(false)
 
   async function load() {
-    const r = await rpc<Settings>('settings')
+    const [r, la] = await Promise.all([
+      rpc<Settings>('settings'),
+      rpc<AgentOption[] | { agents: AgentOption[] }>('listAgents'),
+    ])
     if (!r.ok || !r.value) {
       toast.error(r.error || '加载失败')
       return
@@ -49,6 +58,10 @@ export function SettingsPage() {
     setDays(String(r.value.pending_questionnaire_max_days ?? 7))
     setPatrol(String(r.value.patrol_interval_minutes ?? 3))
     setHub(r.value.use_hub_experts !== false)
+    setDefaultAgentId(r.value.default_agent_id ?? '')
+    if (la.ok && la.value) {
+      setAgents(Array.isArray(la.value) ? la.value : la.value.agents || [])
+    }
   }
 
   useEffect(() => { void load() }, [])
@@ -59,6 +72,7 @@ export function SettingsPage() {
       pending_questionnaire_max_days: days.trim(),
       patrol_interval_minutes: patrol.trim(),
       use_hub_experts: hub,
+      default_agent_id: defaultAgentId,
     })
     setSaving(false)
     if (r.ok) {
@@ -99,6 +113,22 @@ export function SettingsPage() {
           </SettingRow>
           <SettingRow label="巡检间隔" htmlFor="st-patrol" hint="分钟，1–60，默认 3。只兜问卷到期、会话没了和投递失败。">
             <Input id="st-patrol" className="w-full tabular-nums" type="number" min={1} max={60} step={1} value={patrol} onChange={(e) => setPatrol(e.target.value)} />
+          </SettingRow>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>默认团队大脑</CardTitle>
+          <CardDescription>当飞书等通道未绑定专属智能体，或定时任务/主动唤醒未指定 agentId 时，自动路由至此智能体。</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SettingRow label="默认大脑" htmlFor="st-default-agent" hint="首次启动会自动引导内置 CEO；也可切换为任意自定义智能体。">
+            <NativeSelect id="st-default-agent" value={defaultAgentId} onChange={(e) => setDefaultAgentId(e.target.value)}>
+              <option value="">（不指定）</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.id})</option>
+              ))}
+            </NativeSelect>
           </SettingRow>
         </CardContent>
       </Card>

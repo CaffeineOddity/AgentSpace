@@ -233,6 +233,7 @@ export function buildRelay(host: RelayHost): Relay {
           ...input.variables,
         },
         permissionMode: input.permissionMode,
+        model: input.agent.model,
       }
       await host.ensureAgent(ensureInput)
       const agent = host.agents()?.get(sessionId) as AgentLike | undefined
