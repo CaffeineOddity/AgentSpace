@@ -148,12 +148,13 @@ export class LarkAgentBridge {
       await senderClient.addReaction(msg.messageId, 'OnIt')
     }
 
-    if (bot.agentId.trim() === '') {
+    const agentBot = this.getAgentBot()
+    const targetAgentId = bot.agentId.trim() || agentBot?.getDefaultAgent?.()?.id || ''
+    if (targetAgentId === '') {
       await this.safeSendText(senderClient, msg.chatId, FALLBACK_TEXT.agentUnbound)
       return
     }
 
-    const agentBot = this.getAgentBot()
     if (!agentBot) {
       this.logger.error('bridge', `[${traceId}] agentBot 中枢不可用`)
       await this.safeSendText(senderClient, msg.chatId, FALLBACK_TEXT.hubUnavailable)
@@ -162,7 +163,7 @@ export class LarkAgentBridge {
 
     try {
       const response = await agentBot.ask({
-        agentId: bot.agentId,
+        agentId: targetAgentId,
         context: msg.context,
         meta: {
           traceId,

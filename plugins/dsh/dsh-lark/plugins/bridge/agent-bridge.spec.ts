@@ -245,6 +245,26 @@ test('LarkAgentBridge degrades gracefully when hub is offline or bot is unbound'
 
     await bridge.handleInbound(bound, p2p('2'), 'ou_bot')
     assert.match(tBound.sent[0]?.content ?? '', new RegExp(FALLBACK_TEXT.hubUnavailable.slice(0, 8)))
+
+    // 未绑定 agentId 但中枢提供默认大脑（CEO）时自动路由到默认大脑
+    const asked: string[] = []
+    const tDefault = new FakeTransport(unbound)
+    const bridgeWithDefault = new LarkAgentBridge({
+      store,
+      logger,
+      getAgentBot: () => ({
+        listAgents: () => [{ id: 'ceo', name: 'CEO', description: '', workspace: '/tmp/ceo' }],
+        getDefaultAgent: () => ({ id: 'ceo', name: 'CEO', description: '', workspace: '/tmp/ceo' }),
+        registerProvider: () => () => undefined,
+        ask: async (req) => {
+          asked.push(req.agentId)
+          return { messages: [], pending: null }
+        },
+      }),
+      getSenderByAppId: () => tDefault,
+    })
+    await bridgeWithDefault.handleInbound(unbound, p2p('3'), 'ou_bot')
+    assert.deepEqual(asked, ['ceo'])
   } finally {
     cleanup()
   }

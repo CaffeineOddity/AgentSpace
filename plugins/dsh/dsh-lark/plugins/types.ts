@@ -63,6 +63,7 @@ export interface AgentChannelProviderRegistration {
 export interface AgentBotLike {
   listAgents(): AgentSummary[]
   getAgent?(id: string): AgentSummary | undefined
+  getDefaultAgent?(): AgentSummary | undefined
   registerProvider(reg: AgentChannelProviderRegistration): () => void
   ask(req: AgentAskRequest): Promise<AgentAskResponse>
 }
