@@ -53,6 +53,13 @@ flowchart LR
 - 超时返回 HTTP 504、timedOut: true；该轮仍在后台继续。
 - syncBeforeAsk 为 true（或配置 / 环境变量 DSH_GROKBOT_SYNC_BEFORE_ASK）时先同步 token，失败则返回 502 不派发。
 
+## 斜杠命令
+
+在任意 DSH 对话框输入：
+
+- `/grok refresh`（或 `/grok sync`）：同步并在临期时自动刷新 `~/.grok/auth.json` token 到 `~/.dsh/.credentials.yaml`（`refs.XAI_API_KEY`）。
+- `/grok status`（或 `/grok`）：查看凭证路径与 `agent-bot` 就绪状态。
+
 ## CLI
 
 ~~~bash

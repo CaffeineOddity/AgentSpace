@@ -14,6 +14,12 @@
 | /grokbot/sync | POST | 脱敏的同步结果 |
 | /grokbot/ask | POST | 展平 pending 后的本轮结果 |
 
+### 斜杠命令 `/grok`
+
+- 通过软依赖 `commands` 服务注册 `/grok`：
+  - `/grok refresh` / `/grok sync`：同步（必要时刷新）Grok OAuth token 到 `~/.dsh/.credentials.yaml` 的 `refs.XAI_API_KEY`，输出脱敏结果。
+  - `/grok` / `/grok status`：查看凭证路径与中枢状态。
+
 ### agent 可见性
 
 - agent-bot 清单里 `workspace` 不存在（或为空、不是目录）的 agent 视为不可用：`/grokbot/health` 的 `agents` 不返回它，`/grokbot/ask` 也不选择它。
@@ -27,6 +33,7 @@
 - ./run.sh dsh-grokbot -d 后重启 dsh web，health 返回 agentBotReady: true、providerRegistered: true。
 - workspace 不存在的 agent 不出现在 health.agents 中；指定它 ask 返回 404；默认指向它返回 503。
 - sync 返回 ok: true 且输出不含 token。
+- 对话框 `/grok refresh` 执行 token 同步并返回脱敏摘要；错误路径同样脱敏。
 - ask "请只回复 OK" 返回 ok: true 且 text 含 OK。
 - DSH Web 停止时 CLI 返回 "DSH Web 未运行" 的 JSON，退出码 3。
 

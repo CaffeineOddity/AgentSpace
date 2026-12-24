@@ -14,9 +14,19 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import '@deepseek-ai/dsh-host-webserver'
 import { dispatch, PROVIDER_ID, ROUTE_PREFIX, type AgentBotLike, type BridgeConfig } from './bridge.ts'
+import { handleGrokCommand } from './commands.ts'
 
 export const name = 'dsh-grokbot'
 export const inject = ['webServer']
+
+interface CommandRuntimeLike {
+  register(def: {
+    name: string
+    description: string
+    input?: { hint: string }
+    handler: (inv: { rawInput: string }) => Promise<{ kind: 'success' | 'error'; text?: string }>
+  }): () => void
+}
 
 export interface GrokbotConfig {
   defaultAgentId?: string
@@ -105,6 +115,25 @@ export function apply(ctx: Context, config: GrokbotConfig = {}): void {
 
   const bridgeConfig = resolveConfig(config)
   const deps = { getAgentBot: () => holder.service, config: bridgeConfig }
+
+  // 软依赖 commands 服务，注册 /grok 斜杠命令（/grok refresh | sync | status）。
+  ctx.inject(['commands'], (c) => {
+    const commands = (c as unknown as { commands: CommandRuntimeLike }).commands
+    const disposeCmd = commands.register({
+      name: 'grok',
+      description: '刷新并同步 Grok (xAI) token 到 DSH 凭证（/grok refresh ｜ sync ｜ status）',
+      input: { hint: 'refresh | sync | status' },
+      handler: (inv) =>
+        handleGrokCommand(
+          {
+            syncOptions: bridgeConfig.syncOptions,
+            isAgentBotReady: () => holder.service !== undefined,
+          },
+          inv.rawInput,
+        ),
+    })
+    c.effect(() => () => disposeCmd())
+  })
 
   const disposeRoute = web.register({
     kind: 'prefix',
