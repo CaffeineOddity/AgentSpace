@@ -11,6 +11,7 @@
 | [dsh-cron-loop](./dsh-cron-loop) | 项目级 cron 定时任务：`/cron` 命令 + `cron_job` 工具 + `http://127.0.0.1:3080/cron` 任务中心 | [README](./dsh-cron-loop/README.md) |
 | [dsh-remote-access](./dsh-remote-access) | 经 Cloudflare Tunnel 绑定并切换多台 DSH，控制面只听本机端口 | [README](./dsh-remote-access/README.md) |
 | [dsh-lark](./dsh-lark) | 飞书 / Lark 通道 Provider 插件：经长连接桥接 Lark ↔ agent-bot ↔ DSH Harness，含 `http://127.0.0.1:3080/lark` 管理台 | [README](./dsh-lark/README.md) |
+| [dsh-agy](./dsh-agy) | Antigravity / Gemini 模型供给插件：`/agy refresh` 一键刷新 API Key 与模型到 DSH，含 `http://127.0.0.1:3080/agy` 管理台 | [README](./dsh-agy/README.md) |
 
 > 新增插件时在此表格追加一行，并在插件目录内放置 `README.md`。
 
