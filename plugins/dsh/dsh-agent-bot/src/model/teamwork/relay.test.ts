@@ -143,21 +143,54 @@ describe('buildRelay', () => {
     const relay = buildRelay(host)
     persistAgent()
     const r = await relay.startTurn({
+      sessionId: 'sess-dispatch',
       agent: actAgent(),
       taskId: 'task_1',
       expertId: bobId,
       instruction: '做 X',
       mdText: 'md',
       access: 'write',
-      session: 'reuse',
-      nowMs: 1000,
       variables: { sender: 'alice', provider_id: 'demo' },
       promptText: '',
       permissionMode: 'danger-full-access',
     })
     expect(r.kind).toBe('running')
-    expect(r.sessionId).toBeTruthy()
+    expect(r.sessionId).toBe('sess-dispatch')
+    expect(calledId).toBe('sess-dispatch')
     void calledText
+  })
+
+  it('startTurn 只用传入的 sessionId（不再拿 AgentConfig 旧槽二次解析）', async () => {
+    let calledId = ''
+    const host: RelayHost = {
+      ensureAgent: async (input) => {
+        calledId = input.sessionId
+        return { session: { seq: 0, snapshotEvents: () => [] }, followup: () => undefined, whenIdle: async () => undefined }
+      },
+      agents: () => ({ get: (id: string) => (id === calledId ? { followup: () => undefined } : undefined) }),
+    }
+    const relay = buildRelay(host)
+    persistAgent()
+    // 模拟 dispatch：resolveSession 刚把槽写成 sess-dispatch，但传给 startTurn 的 agent 仍是 resolve 前的旧副本
+    // （sessions 里没有这个槽）。旧实现会再次 resolve → 生成第二个 uuid，assignee 和实际会话就对不上。
+    const stale = actAgent()
+    const sessionId = relay.resolveSession(actAgent(), 'task_1', bobId, 'reuse', 1000)
+    expect(sessionId).toBeTruthy()
+    const r = await relay.startTurn({
+      sessionId,
+      agent: stale,
+      taskId: 'task_1',
+      expertId: bobId,
+      instruction: '做 X',
+      mdText: 'md',
+      access: 'read',
+      variables: { sender: 'alice', provider_id: 'demo' },
+      promptText: '',
+      permissionMode: 'danger-full-access',
+    })
+    expect(calledId).toBe(sessionId)
+    expect(r.sessionId).toBe(sessionId)
+    expect(actAgent().sessions[taskSlotKey('task_1', bobId)]?.sessionId).toBe(sessionId)
   })
 
   it('startTurn 把协作槽绑到本任务（fiber 绑定，专家不必自己填 taskId）', async () => {
@@ -172,14 +205,13 @@ describe('buildRelay', () => {
     const relay = buildRelay(host)
     persistAgent()
     const r = await relay.startTurn({
+      sessionId: 'sess-bound',
       agent: actAgent(),
       taskId: 'task_1',
       expertId: bobId,
       instruction: '做 X',
       mdText: 'md',
       access: 'read',
-      session: 'reuse',
-      nowMs: 1000,
       variables: { sender: 'alice', provider_id: 'demo' },
       promptText: '',
       permissionMode: 'danger-full-access',

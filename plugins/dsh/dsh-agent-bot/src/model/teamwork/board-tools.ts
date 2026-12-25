@@ -25,6 +25,7 @@ import {
   isTaskId,
   marshalTaskYaml,
   createTask,
+  clearPendingHuman,
   taskFilePath,
   type Access,
   type TaskBoard,
@@ -450,8 +451,8 @@ export function registerBoardTools(ctx: {
           if (args.summary !== undefined && args.summary.trim() !== '') {
             task.body = `${task.body}\n\n- ${args.summary.trim()}`
           }
-          const cleared = args.clear_pending === true && task.pendingHuman !== undefined
-          if (cleared) task.pendingHuman = undefined
+          // 清待决：interrupt（会话没了）那一路顺带 need_decision → idle，任务才能收口
+          const cleared = args.clear_pending === true && clearPendingHuman(task)
           writeTask('running', task)
           return { text: `已更新任务 ${task.taskId}${cleared ? '（已清待决）' : ''}` }
         },
@@ -558,15 +559,17 @@ export function registerBoardTools(ctx: {
             }
           }
           const mdText = marshalText(task)
+          // 本次派发只认上面 resolve 出的这一个 sessionId（assignee / 协作槽 / ensureAgent 三处一致）。
+          // 不能再把 expertCfg（resolve 前的旧副本）交给 startTurn 二次解析：
+          // 旧副本的 sessions 没有刚写回的槽 → 又生成一个 uuid，task 记 A、实际跑 B。
           await relay.startTurn({
+            sessionId,
             agent: expertCfg,
             taskId: task.taskId,
             expertId: args.expert_id,
             instruction: args.instruction,
             mdText,
             access: args.access,
-            session: args.session === 'new' ? 'new' : 'reuse',
-            nowMs: Date.now(),
             variables: { sender: task.sender, provider_id: task.providerId },
             promptText: '',
             permissionMode: expertCfg.permission_mode,

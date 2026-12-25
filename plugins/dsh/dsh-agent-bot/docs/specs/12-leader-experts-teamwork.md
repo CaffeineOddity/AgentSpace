@@ -186,7 +186,7 @@ pendingHuman:                 # 无则省略
 | `list_group_experts` | 无参 | 专家能力卡片（含 name / description / 技能），以及此刻未 idle 的专家（通道槽或任务槽都算）。来源随全局开关 `use_hub_experts`：开=`agents.json` 全集（没绑任务也能列）；关=本任务缓存的群快照。都不含调用方自己 |
 | `list_tasks` | 无参 | 本群、本 Provider 下 `running/` 全部任务的短摘要（`taskId, taskLead, sender, access, summary, assignees, pendingHuman?`）。入站包装会带同样一份，工具供中途再查 |
 | `open_task` | `{ taskId?, access?, target? }` | 有 `taskId`：绑那份（必须是本群 running）。无：**新建并绑**（本 agent = taskLead；`access` 缺省 `write`，`target` 可空），sender / providerId / sessionParts / 群快照取自入站上下文。未 open / 未因入站绑上就 `dispatch_expert`：工具报错 |
-| `update_task` | `{ markdown?, access?, target?, summary?, clear_pending? }` | 改本轮已绑任务的正文或允许字段。改不了 `taskLead` / `sender`。`clear_pending=true` 清掉待决标记（拍板/回填后必须清，否则任务一直停在待决、永不交付） |
+| `update_task` | `{ markdown?, access?, target?, summary?, clear_pending? }` | 改本轮已绑任务的正文或允许字段。改不了 `taskLead` / `sender`。`clear_pending=true` 清掉待决标记（拍板/回填后必须清，否则任务一直停在待决、永不交付）；清掉 `kind='interrupt'` 的待决时，被中断那一路 `need_decision` → `idle` |
 | `dispatch_expert` | `{ expert_id, instruction, access, session?, title?, target_workspace?, wake? }` | 启动专家，尽快返回 `{ kind: 'running', sessionId }`，**不等** idle。`access` 必填。目标必须在本任务快照内且不是自己。运行时据快照 / `AgentConfig` 填 `expertName` / `dispatchedByName` 写入 `assignees[]`。缺合法 `target_workspace` 见下 |
 | `ask_task_lead` | `{ questions }` | **仅当本 agent 不是 taskLead。** 写入 md 待决，拒绝在瀑布里干等，叫醒 `taskLead`。taskLead 自己调：工具报错（应走 `ask_human`） |
 | `ask_human` | `{ questions }` | **仅 taskLead 可用。** 把问题上抛给**人**：写 `pendingHuman{..., toHuman:true}` → 巡检 `deliver` 问卷 @sender，并把**墙钟顺延**成「发出时刻 + 一个墙钟」等人回答 |
@@ -263,6 +263,7 @@ LLM 拿到的判据就三样：running 摘要、自己的技能、专家卡片�
 - `session=new`：新 uuid 写回该槽（旧 session 不 dispose，只是不再当这条任务的当前槽）。可带 `title` 调 `sessionTitle.rename`（失败打日志，不整轮失败）。
 - `session=reuse`：槽在则续；超时 / prompt 指纹变了也开新 uuid 写回（与通道 ask 相同规则）。
 - 回填 / 叫醒必须用 **当时那次** `dispatch_expert` 记下的 `sessionId`。
+- **一次派发只解析一个 sessionId**：`resolveSession` 在派发方调一次，`assignee.sessionId`、协作槽、`ensureAgent` 入参三处必须是同一个值；`startTurn` 不再自行解析会话槽（否则拿 resolve 前的旧 `AgentConfig` 二次解析会生成第二个 uuid → task 记 A、实际跑 B → patrol 误报「会话没了」）。排队后 `advanceWriteQueue` 也用 assignee 记下的 sessionId 启动。
 
 直 @ 通道槽：仍完全看该专家 `reuse_session` / `session_by_sender` / `session_timeout_minutes`。两套 key 都落在该专家 `agents[].sessions`。通道 key 永不带 `task:`；协作 key 必须以 `task:` 开头。
 
@@ -425,7 +426,7 @@ Host 巡检器盯 `running/` 里各 `assignees` 的 idle（活性探针）。人
 2. **产出按 seq 区间取，起点是"叫醒之前"的 seq**：这样晚一点读、重试再读都取到同一段，不会丢。
    取到空文本**不投递**（不发明假答案），留着下次再来。
 
-没有入站等待上限，也没有专家续期次数。专家还活着就等到 idle；会话没了问人。唯一的到期是问卷天数。
+没有入站等待上限，也没有专家续期次数。专家还活着就等到 idle；会话没了直接取消这一路（见 §活性探针）。唯一的到期是问卷天数。
 
 `deliver({ sessionParts, messages })` 与 ask 出站同形；@ sender 写在 `atUserIds`。通道 markdown 若不吃 AT，正文同时写 `@name`。通道：`bot_id` 查 webhook（**按 robot.id**），`group_id` 当 toid。缺 `deliver`：只打日志。
 
@@ -463,7 +464,7 @@ Host 巡检器盯 `running/` 里各 `assignees` 的 idle（活性探针）。人
 | 触发 | 来源 | 做什么 |
 |---|---|---|
 | 专家会话变 idle | cordis `agent/status` 事件 | `notifyAgentIdle(sessionId)` → `patrol.reconcile`：转 `idle` → 跑这一单（上报/综合/交付） |
-| 专家会话被销毁 | cordis `agent/disposed` 事件 | 还在跑 → 问人（不自动重启）。卡在审批 → 判 `failed` 并走状态机 |
+| 专家会话被销毁 | cordis `agent/disposed` 事件 | 还在跑 → 取消这一路：单专家任务整单移 `cancel/`，多专家该路判 `failed` 并由 lead 收口（不自动重启）。卡在审批 → 判 `failed` 并走状态机 |
 | 问卷到点 | 每份任务一个 `setTimeout(deadlineAt - now)`，间隔也会再查 | 未提醒 → 提醒并再延一个问卷周期；已提醒 → 关单移 `done/` |
 | 巡检间隔 | `patrol_interval_minutes` | 扫 `running/`：问卷到期、会话没了、投递失败 |
 | 进程启动 | `patrol.start()` | 扫一次 `running/`：补上报 + 重建问卷定时器 + 挂间隔 |
@@ -537,7 +538,9 @@ DSH 自带的 `ask_user_question` 会**阻塞**发起它的那一轮，等网页
       没有 → 若原为 need_decision → 回到 running（批准/拒绝后它自己继续）
 ```
 
-**关键语义**：等审批（`need_decision`）的会话被回收，判 `failed` 并走状态机。还在跑的会话被回收或探针发现没了，问人，不自动重启。
+**关键语义**：等审批（`need_decision`）的会话被回收，判 `failed` 并走状态机。还在跑的会话被回收或探针发现没了 → **直接取消这一路**（不再问卷问人）：单专家任务整单移 `cancel/`，多专家该路判 `failed` 由 lead 收口。不自动重启 / 不重建会话；「继续 / 重开」由人主动再派单。
+
+历史遗留的 `pendingHuman.kind='interrupt'`（升级前「会话没了」发的问卷，新流程不再产生）被清掉（`update_task{clear_pending:true}` / 人答复后自动清）→ 被中断的那一路 `need_decision` → `idle`（视为该路已结束，按全终态继续收口）。清待决**不**重启、不叫醒、不重建会话。
 
 ### 活性探针（非阻塞）
 
@@ -546,21 +549,21 @@ DSH 自带的 `ask_user_question` 会**阻塞**发起它的那一轮，等网页
 ```
 在被唤起的时刻（事件 / 启动补扫 / 间隔）对 status=running 的 assignee:
   live = agents.get(sessionId)
-  live == undefined → 问人（interrupt 问卷 + 问卷墙钟），不判 failed
+  live == undefined → 取消这一路（不发问卷）：单专家任务整单移 cancel/；多专家任务该路判 failed（终态）
   live.status === 'idle' → 转 status=idle（漏事件的兜底）
   否则什么都不做（还在跑；做完有事件通知）
 ```
 
 「还在执行」= `agents.get(id) != undefined`。不用 seq 推进判断。
 
-探针把某路转成终态（`idle` / `failed`）后**立即走一趟状态机**。会话没了不是终态，只问人。
+探针把某路转成终态（`idle` / `failed`）后**立即走一趟状态机**。会话没了时：单专家整单移 `cancel/`；多专家该路判 `failed` 后立即走状态机收口。都不自动重启 / 重建会话。
 
 ## 超时
 
 | 层 | 取值 | 作用 |
 |---|---|---|
 | 入站 `ask` | 无上限 | 没有 `deliver` 就等到 idle；有 `deliver` 立刻回执 |
-| 专家活性 | 无续期 | 还在跑就等事件；会话没了问人 |
+| 专家活性 | 无续期 | 还在跑就等事件；会话没了取消这一路（单专家整单 cancel/） |
 | 问卷墙钟 | `pending_questionnaire_max_days` 默认 7 天 | 发出时 `deadlineAt = 发出时刻 + 天数`。到点先提醒，再一个周期未答则关单 |
 | 巡检间隔 | `patrol_interval_minutes` 默认 3 分钟 | 只兜问卷到期、会话没了、投递失败 |
 

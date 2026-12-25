@@ -56,14 +56,14 @@ export async function advanceWriteQueue(taskId: string, dir: string, relay: Rela
     writeTask('running', fresh)
     try {
       await relay.startTurn({
+        // 排队时 assignee 已记下 sessionId（也是协作槽的值）：直接用它启动，不再重新解析
+        sessionId: a.sessionId,
         agent: cfg,
         taskId: fresh.taskId,
         expertId: a.expertId,
         instruction: a.instruction,
         mdText: marshalText(fresh),
         access: a.access,
-        session: 'reuse',
-        nowMs: Date.now(),
         variables: { sender: fresh.sender, provider_id: fresh.providerId },
         promptText: '',
         permissionMode: cfg.permission_mode,

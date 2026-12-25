@@ -615,6 +615,22 @@ export function writeTask(status: TaskStatus, task: TaskBoard): void {
   }
 }
 
+/**
+ * 清掉待决（拍板 / 回填后）。interrupt 待决（专家会话没了）被清掉时，
+ * 把被中断的那一路 `need_decision` → `idle`：这一路已结束，任务才能按「全终态」收口。
+ * 只清状态，不重启、不叫醒、不建会话：「继续 / 重开」由 lead 再 `dispatch_expert`，「取消」走 cancel。
+ */
+export function clearPendingHuman(task: TaskBoard): boolean {
+  const pending = task.pendingHuman
+  if (pending === undefined) return false
+  task.pendingHuman = undefined
+  if (pending.kind === 'interrupt' && pending.interruptedExpertId !== undefined) {
+    const a = task.assignees.find((x) => x.expertId === pending.interruptedExpertId)
+    if (a !== undefined && a.status === 'need_decision') a.status = 'idle'
+  }
+  return true
+}
+
 /** 迁移任务到新状态（todo→running→done）。失败显式抛错。 */
 export function moveTask(from: TaskStatus, to: TaskStatus, taskId: string): TaskBoard {
   const src = taskFile(from, taskId)

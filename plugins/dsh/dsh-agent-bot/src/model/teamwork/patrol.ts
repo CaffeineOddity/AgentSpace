@@ -8,7 +8,7 @@
  */
 import type { AgentLike } from '../runtime.js'
 import { getAgent as getAgentConfig } from '../agents.js'
-import { listTasksIn, readTask, writeTask, moveTask, type TaskBoard, type Assignee } from './task-board.js'
+import { listTasksIn, readTask, writeTask, moveTask, clearPendingHuman, type TaskBoard, type Assignee } from './task-board.js'
 import { boundTaskId, listBindings, unbindSession } from './binding.js'
 import { buildRelay, resolveFenceDir, taskSlotKey, type RelayHost } from './relay.js'
 import { marshalText } from './board-tools.js'
@@ -477,7 +477,7 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
     synthesizing.delete(task.taskId)
     const stillOpen = fresh.assignees.some((a) => !isTerminal(a)) || fresh.pendingHuman !== undefined
     if (stillOpen) return // 又派了活 / 又问了人：保持 running
-    unbindDone(fresh)
+    unbindTaskSessions(fresh)
     // 期间可能已被人挪走（cancel/ 或 done/）：那就别再 move
     if (readTask('running', fresh.taskId) !== undefined) moveTask('running', 'done', fresh.taskId)
     clearDeadline(fresh.taskId)
@@ -512,7 +512,8 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
       const fresh = readTask('running', task.taskId)
       if (fresh?.pendingHuman === undefined) return
       if (fresh.pendingHuman.askedAt !== askedAt) return // 这轮又问了新问题 → 留新的
-      fresh.pendingHuman = undefined
+      // 清待决（interrupt 那一路顺带 need_decision → idle）
+      clearPendingHuman(fresh)
       writeTask('running', fresh)
       // 拍板完继续推进：可能已派新活，或全终态该收口
       await patrolTask(fresh)
@@ -555,36 +556,36 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
   }
 
   /**
-   * 会话没了：不自动重启、不按次数判死。问人怎么处理，并挂上问卷墙钟。
-   * 同一专家已在等这份打断问卷时不重复问。
+   * 专家会话没了（真没了）→ 不再发问卷问人，直接取消这一路（老板口径 2026-12-25）：
+   *  - 单专家任务（只有这一路 assignee）→ 整单取消：移 `cancel/`、解绑会话、清墙钟。
+   *  - 多路任务 → 该路判 `failed`（终态），交给普通状态机上报告 lead 收口（上报 → 综合 → deliver → done）。
+   * 不自动重启 / 不重建会话；「继续 / 重开」由人主动再 dispatch。
+   * 返回 'cancelled' = 整单已移走；'failed' = 该路已转终态（调用方继续跑状态机）；undefined = 无需处理。
    */
-  async function interruptMissing(task: TaskBoard, a: Assignee): Promise<void> {
+  async function cancelMissingPath(task: TaskBoard, a: Assignee): Promise<'cancelled' | 'failed' | undefined> {
     const fresh = readTask('running', task.taskId)
-    if (fresh === undefined) return
+    if (fresh === undefined) return undefined
     const row = fresh.assignees.find((x) => x.expertId === a.expertId)
-    if (row === undefined || row.status !== 'running') return
-    if (fresh.pendingHuman?.kind === 'interrupt' && fresh.pendingHuman.interruptedExpertId === a.expertId) return
-    const now = Date.now()
-    const questions = ['专家会话没了，怎么处理这一路？继续 / 重开 / 取消']
+    if (row === undefined || row.status !== 'running') return undefined
+    const note = `专家 ${a.expertId} 会话没了，已取消这一路。`
+    if (fresh.assignees.length === 1) {
+      fresh.body = `${fresh.body}\n\n${note}`.trim()
+      writeTask('running', fresh)
+      unbindTaskSessions(fresh)
+      moveTask('running', 'cancel', fresh.taskId)
+      clearDeadline(fresh.taskId)
+      synthesizing.delete(fresh.taskId)
+      console.warn(`agent-bot: 任务 ${fresh.taskId} 的专家 ${a.expertId} 会话没了，单专家任务整单取消`)
+      return 'cancelled'
+    }
     patchTask(task.taskId, (t) => {
       const x = t.assignees.find((y) => y.expertId === a.expertId)
-      if (x !== undefined && x.status === 'running') x.status = 'need_decision'
-      t.pendingHuman = {
-        questions,
-        askedBy: t.taskLead,
-        askedAt: now,
-        toHuman: true,
-        reminded: false,
-        kind: 'interrupt',
-        interruptedExpertId: a.expertId,
-      }
-      t.deadlineAt = questionnaireDeadlineAt(now, questionnaireDays())
-      t.body = `${t.body}\n\n专家 ${a.expertId} 会话没了，等人拍板。`.trim()
+      if (x !== undefined && x.status === 'running') x.status = 'failed'
+      t.body = `${t.body}\n\n${note}`.trim()
     })
-    const after = readTask('running', task.taskId)
-    if (after === undefined) return
-    await sendQuestionnaire(after, questions, '专家会话没了，需要你确认')
-    syncDeadline(after.taskId)
+    a.status = 'failed' // 同步调用方手里的快照，populate 后直接走状态机
+    console.warn(`agent-bot: 任务 ${task.taskId} 的专家 ${a.expertId} 会话没了，该路判 failed 交 lead 收口`)
+    return 'failed'
   }
 
   /**
@@ -626,7 +627,12 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
       if (a.status !== 'running') continue
       const live = host.agents()?.get(a.sessionId) as AgentLike | undefined
       if (live === undefined) {
-        await interruptMissing(task, a)
+        const outcome = await cancelMissingPath(task, a)
+        if (outcome === 'cancelled') return // 整单已移走：别再用旧快照走状态机
+        if (outcome === 'failed') {
+          await releaseAndAdvance(task, a, cfg, relay)
+          terminalChanged = true
+        }
         continue
       }
       // 会话在：清掉续期计数（若有残留），避免重启后误判
@@ -655,8 +661,8 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
     if (terminalChanged) await patrolTask(task)
   }
 
-  /** 任务收口（移进 done/）时解绑本单各路的会话，避免之后调工具报「已绑的任务不在 running/」。 */
-  function unbindDone(task: TaskBoard): void {
+  /** 任务收口（移进 done/ 或 cancel/）时解绑本单各路的会话，避免之后调工具报「已绑的任务不在 running/」。 */
+  function unbindTaskSessions(task: TaskBoard): void {
     for (const a of task.assignees) {
       if (a.sessionId !== '' && boundTaskId(a.sessionId) === task.taskId) unbindSession(a.sessionId)
     }
@@ -683,7 +689,12 @@ export function createPatrol(host: PatrolHost, options: PatrolOptions = {}): Pat
         await patrolTask(task)
         continue
       }
-      await interruptMissing(task, a)
+      const outcome = await cancelMissingPath(task, a)
+      if (outcome === 'failed') {
+        const cfg = getAgentConfig(a.expertId)
+        if (cfg !== undefined) await releaseAndAdvance(task, a, cfg, relay)
+        await patrolTask(task)
+      }
     }
   }
 

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { resetConfigCache } from '../config.js'
 import { getAgent as getAgentConfig, saveAgent, touchSession } from '../agents.js'
-import { readTask, writeTask, type TaskBoard, type Assignee } from './task-board.js'
+import { readTask, writeTask, clearPendingHuman, type TaskBoard, type Assignee } from './task-board.js'
 import { bindSession, boundTaskId, resetBindingsCache } from './binding.js'
 import { createPatrol } from './patrol.js'
 import { resetWriteFence } from './relay.js'
@@ -705,7 +705,7 @@ describe('tickOnce 叫醒链（A→B→C）', () => {
     expect(boundTaskId('sess-a')).toBeUndefined()
   })
 
-  it('专家会话销毁 → 问人，不按次数判 failed', async () => {
+  it('专家会话销毁（单专家）→ 直接整单取消，不发问卷', async () => {
     const a = mkAgent('A', [{ key: 'demo_b1_g1', sessionId: 'sess-a' }])
     const b = mkAgent('B', [{ key: 'task:task_t1:B', sessionId: 'sess-b' }])
     bindSession('sess-a', 'task_t1')
@@ -719,33 +719,65 @@ describe('tickOnce 叫醒链（A→B→C）', () => {
     const { host, woken, delivered } = fakeHost(['sess-a', 'sess-b'], [], events)
     const patrol = createPatrol(host)
     await patrol.handleDisposed('sess-b')
-    await patrol.handleDisposed('sess-b')
-    const back = readTask('running', 'task_t1')
-    expect(back?.assignees[0]?.status).toBe('need_decision')
-    expect(back?.pendingHuman?.kind).toBe('interrupt')
-    expect(delivered.some((d) => d.text[0]?.includes('会话没了'))).toBe(true)
-    expect(woken).toHaveLength(0)
+    await patrol.handleDisposed('sess-b') // 幂等：第二次已无 running 单
+    expect(readTask('running', 'task_t1')).toBeUndefined()
+    const cancelled = readTask('cancel', 'task_t1')
+    expect(cancelled).toBeDefined()
+    expect(cancelled?.pendingHuman).toBeUndefined()
+    expect(cancelled?.body).toContain('会话没了')
+    expect(delivered).toHaveLength(0) // 不再发问卷
+    expect(woken).toHaveLength(0) // 不叫醒 lead 综合
     expect(readTask('done', 'task_t1')).toBeUndefined()
+    expect(boundTaskId('sess-b')).toBeUndefined() // 解绑
   })
 
-  it('专家会话缺失（漏掉 disposed 事件）→ 问人，不判 failed', async () => {
+  it('专家会话缺失（漏掉 disposed 事件、单专家）→ 直接整单取消，不发问卷', async () => {
     const a = mkAgent('A', [{ key: 'demo_b1_g1', sessionId: 'sess-a' }])
     const b = mkAgent('B', [{ key: 'task:task_t1:B', sessionId: 'sess-b' }])
     bindSession('sess-a', 'task_t1')
+    bindSession('sess-b', 'task_t1')
     writeTask('running', task({
       taskId: 'task_t1',
       taskLead: a,
       assignees: [assignee({ expertId: b, expertName: 'B', dispatchedBy: a, sessionId: 'sess-b', status: 'running', wake: true })],
     }))
     const events = { 'sess-a': [{ seq: 1, type: 'turn/start' }, { seq: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'B 失败了，我来收口' }] } } }] }
-    const { host, delivered } = fakeHost(['sess-a'], [], events)
+    const { host, woken, delivered } = fakeHost(['sess-a'], [], events)
     const patrol = createPatrol(host)
     await patrol.tickOnce()
-    const back = readTask('running', 'task_t1')
-    expect(back?.assignees[0]?.status).toBe('need_decision')
-    expect(back?.pendingHuman?.questions[0]).toContain('会话没了')
-    expect(delivered.some((d) => d.text[0]?.includes('会话没了'))).toBe(true)
+    expect(readTask('running', 'task_t1')).toBeUndefined()
+    expect(readTask('cancel', 'task_t1')?.body).toContain('会话没了')
+    expect(delivered).toHaveLength(0)
+    expect(woken).toHaveLength(0)
     expect(readTask('done', 'task_t1')).toBeUndefined()
+  })
+
+  it('专家会话没了（多专家）→ 该路 failed，走上报链收口，不发问卷', async () => {
+    const a = mkAgent('A', [{ key: 'demo_b1_g1', sessionId: 'sess-a' }])
+    const b = mkAgent('B', [{ key: 'task:task_t1:B', sessionId: 'sess-b' }])
+    const c = mkAgent('C', [{ key: 'task:task_t1:C', sessionId: 'sess-c' }])
+    bindSession('sess-a', 'task_t1')
+    writeTask('running', task({
+      taskId: 'task_t1',
+      taskLead: a,
+      assignees: [
+        assignee({ expertId: b, expertName: 'B', dispatchedBy: a, sessionId: 'sess-b', status: 'running', wake: true }),
+        assignee({ expertId: c, expertName: 'C', dispatchedBy: a, sessionId: 'sess-c', status: 'running', wake: true }),
+      ],
+    }))
+    // B 的会话不在 live（没了）；C 仍在跑（busy）
+    const { host, woken, delivered } = fakeHost(['sess-a', 'sess-c'], [], {}, ['sess-c'])
+    const patrol = createPatrol(host)
+    await patrol.tickOnce()
+    const back = readTask('running', 'task_t1')!
+    expect(back.assignees.find((x) => x.expertId === b)?.status).toBe('failed')
+    expect(back.assignees.find((x) => x.expertId === c)?.status).toBe('running')
+    expect(back.pendingHuman).toBeUndefined()
+    expect(back.body).toContain('会话没了')
+    expect(delivered).toHaveLength(0) // 不发问卷
+    expect(woken.map((w) => w.sessionId)).toContain('sess-a') // 上报给 dispatchedBy（lead）
+    expect(woken.some((w) => w.sessionId === 'sess-b')).toBe(false) // 不自动重启/不重建 B
+    expect(readTask('done', 'task_t1')).toBeUndefined() // C 还在跑，还没到综合
   })
 
   it('lead 会话不在线（重启/被回收）→ 重建后仍能叫醒综合并交付', async () => {
@@ -786,5 +818,39 @@ describe('tickOnce 叫醒链（A→B→C）', () => {
     await patrol.flush()
     expect(readTask('done', 'task_t1')?.assignees[0]?.status).toBe('failed')
     expect(woken.map((w) => w.sessionId)).toContain('sess-a')
+  })
+
+  it('历史 interrupt 待决（升级前遗留）清掉后：need_decision → idle，任务按全终态收口', async () => {
+    const a = mkAgent('A', [{ key: 'demo_b1_g1', sessionId: 'sess-a' }])
+    const b = mkAgent('B', [{ key: 'task:task_t1:B', sessionId: 'sess-b' }])
+    bindSession('sess-a', 'task_t1')
+    writeTask('running', task({
+      taskId: 'task_t1',
+      taskLead: a,
+      assignees: [assignee({ expertId: b, expertName: 'B', dispatchedBy: a, sessionId: 'sess-b', status: 'need_decision', wake: true })],
+      pendingHuman: {
+        questions: ['专家会话没了，怎么处理这一路？继续 / 重开 / 取消'],
+        askedBy: a,
+        askedAt: 9,
+        toHuman: true,
+        kind: 'interrupt',
+        interruptedExpertId: b,
+      },
+    }))
+    const events = { 'sess-a': [{ seq: 1, type: 'turn/start' }, { seq: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'B 会话没了，已拍板收口' }] } } }] }
+    const { host, woken, delivered } = fakeHost(['sess-a'], [], events)
+    const patrol = createPatrol(host)
+
+    // lead 拍板：真实入口是 update_task{clear_pending:true}（同一 clearPendingHuman）
+    const afterClear = readTask('running', 'task_t1')!
+    expect(clearPendingHuman(afterClear)).toBe(true)
+    writeTask('running', afterClear)
+
+    await patrol.tickOnce()
+    await patrol.flush()
+    expect(readTask('running', 'task_t1')).toBeUndefined()
+    expect(readTask('done', 'task_t1')?.assignees[0]?.status).toBe('idle')
+    expect(woken.map((w) => w.sessionId)).toContain('sess-a')
+    expect(delivered.some((d) => d.text[0]?.includes('B 会话没了，已拍板收口'))).toBe(true)
   })
 })

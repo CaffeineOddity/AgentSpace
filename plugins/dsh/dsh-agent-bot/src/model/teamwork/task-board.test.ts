@@ -18,6 +18,7 @@ import {
   createTask,
   filterByConversation,
   taskFilePath,
+  clearPendingHuman,
   type TaskBoard,
 } from './task-board.js'
 
@@ -333,5 +334,40 @@ describe('落盘字段往返（续期计数 / 收口进度，specs/16）', () =>
     expect(raw).not.toContain('renew:')
     expect(raw).not.toContain('missingSince:')
     expect(raw).not.toContain('deliverAttempts:')
+  })
+})
+
+describe('clearPendingHuman（清待决 + interrupt 那一路收口）', () => {
+  it('interrupt 待决清掉 → 被中断的 assignee need_decision → idle', () => {
+    const t = sampleTask()
+    t.assignees[0]!.status = 'need_decision'
+    t.pendingHuman = {
+      questions: ['专家会话没了，怎么处理这一路？继续 / 重开 / 取消'],
+      askedBy: 'lead1',
+      askedAt: 11,
+      toHuman: true,
+      kind: 'interrupt',
+      interruptedExpertId: 'expert-d',
+    }
+    expect(clearPendingHuman(t)).toBe(true)
+    expect(t.pendingHuman).toBeUndefined()
+    expect(t.assignees[0]?.status).toBe('idle')
+  })
+
+  it('非 interrupt 待决清掉不动 assignee；没有待决返回 false', () => {
+    const t = sampleTask()
+    t.assignees[0]!.status = 'running'
+    t.pendingHuman = { questions: ['要哪个尺寸？'], askedBy: 'expert-d', askedAt: 12 }
+    expect(clearPendingHuman(t)).toBe(true)
+    expect(t.assignees[0]?.status).toBe('running')
+    expect(clearPendingHuman(t)).toBe(false)
+  })
+
+  it('中断那一路已被重新 dispatch（running）→ 清待决不把他改回 idle', () => {
+    const t = sampleTask()
+    t.assignees[0]!.status = 'running'
+    t.pendingHuman = { questions: ['会话没了'], askedBy: 'lead1', askedAt: 13, toHuman: true, kind: 'interrupt', interruptedExpertId: 'expert-d' }
+    expect(clearPendingHuman(t)).toBe(true)
+    expect(t.assignees[0]?.status).toBe('running')
   })
 })
