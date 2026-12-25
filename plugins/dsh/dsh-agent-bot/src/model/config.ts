@@ -67,6 +67,15 @@ export const CONCURRENCIES: readonly Concurrency[] = ['serial', 'concurrent']
 /** 并发默认值：串行。 */
 export const DEFAULT_CONCURRENCY: Concurrency = 'serial'
 
+/** 运行引擎：dsh=DSH 原生运行时（默认）；agy=Antigravity CLI；grok=Grok CLI。 */
+export type RunAgentMode = 'dsh' | 'agy' | 'grok'
+
+/** 合法运行引擎列表。 */
+export const RUN_AGENT_MODES: readonly RunAgentMode[] = ['dsh', 'agy', 'grok']
+
+/** 默认运行引擎：dsh。 */
+export const DEFAULT_RUN_AGENT: RunAgentMode = 'dsh'
+
 /** 存储根：~/.dsh/storages/agentbot。 */
 export const STORAGE_ROOT = join(homedir(), '.dsh', 'storages', 'agentbot')
 
@@ -132,6 +141,8 @@ export interface AgentConfig {
   needs_target_workspace: boolean
   /** 可选专属模型；省略则跟随 DSH 全局默认模型。 */
   model?: AgentModelConfig
+  /** 可选单 Agent 运行引擎覆盖（dsh | agy | grok）；省略则继承全局 run_agent（默认 dsh）。 */
+  run_agent?: RunAgentMode
   sessions: Record<string, SessionSlot>
 }
 
@@ -148,6 +159,8 @@ export interface AgentBotFileConfig {
   patrol_interval_minutes: number
   /** 专家清单来源：true=中枢全集（路线 b）；false=群快照（Provider listGroupAgents）。 */
   use_hub_experts: boolean
+  /** 全局默认运行引擎（dsh | agy | grok）；缺省视为 dsh，不写盘兼容旧配置。 */
+  run_agent?: RunAgentMode
   /** 默认团队大脑 agent id（如内置 ceo）。缺省不写盘。 */
   default_agent_id?: string
   /** 是否已完成首次内置 CEO 引导（防止用户主动删除后被强行重建）。 */
@@ -275,6 +288,7 @@ export function loadConfig(): AgentBotFileConfig {
     pending_questionnaire_max_days: core.pending_questionnaire_max_days,
     patrol_interval_minutes: core.patrol_interval_minutes,
     use_hub_experts: core.use_hub_experts,
+    run_agent: core.run_agent,
     default_agent_id: core.default_agent_id,
     builtin_ceo_bootstrapped: core.builtin_ceo_bootstrapped,
     skill_groups: existsSync(groupsPath) ? readJsonFile(groupsPath) : core.skill_groups,
@@ -296,6 +310,7 @@ export function saveConfig(data: AgentBotFileConfig): void {
     pending_questionnaire_max_days: normalized.pending_questionnaire_max_days,
     patrol_interval_minutes: normalized.patrol_interval_minutes,
     use_hub_experts: normalized.use_hub_experts,
+    ...(normalized.run_agent !== undefined ? { run_agent: normalized.run_agent } : {}),
     ...(normalized.default_agent_id !== undefined ? { default_agent_id: normalized.default_agent_id } : {}),
     ...(normalized.builtin_ceo_bootstrapped === true ? { builtin_ceo_bootstrapped: true } : {}),
   })
@@ -381,6 +396,7 @@ export function normalize(raw: unknown): AgentBotFileConfig {
   const d = defaultConfig()
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return d
   const o = raw as Record<string, unknown>
+  const runAgent = parseRunAgent(o.run_agent)
   const defaultAgentId = typeof o.default_agent_id === 'string' && o.default_agent_id.trim() !== ''
     ? o.default_agent_id.trim()
     : undefined
@@ -395,6 +411,7 @@ export function normalize(raw: unknown): AgentBotFileConfig {
       parsePendingQuestionnaireMaxDays(o.pending_questionnaire_max_days) ?? d.pending_questionnaire_max_days,
     patrol_interval_minutes: parsePatrolIntervalMinutes(o.patrol_interval_minutes) ?? d.patrol_interval_minutes,
     use_hub_experts: parseUseHubExperts(o.use_hub_experts),
+    ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
     ...(defaultAgentId !== undefined ? { default_agent_id: defaultAgentId } : {}),
     ...(bootstrapped ? { builtin_ceo_bootstrapped: true } : {}),
   }
@@ -441,6 +458,7 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
     const id = typeof o.id === 'string' ? o.id : ''
     if (id === '') continue
     const model = parseAgentModel(o.model)
+    const runAgent = parseRunAgent(o.run_agent)
     out.push({
       id,
       name: typeof o.name === 'string' ? o.name : '',
@@ -458,10 +476,24 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
       concurrency: parseConcurrency(o.concurrency),
       needs_target_workspace: o.needs_target_workspace === true,
       ...(model !== undefined ? { model } : {}),
+      ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
       sessions: normalizeSessions(o.sessions),
     })
   }
   return out
+}
+
+/** 解析运行引擎配置（dsh | agy | grok）；空串或非法值返回 undefined（表示继承/默认）。 */
+export function parseRunAgent(raw: unknown): RunAgentMode | undefined {
+  if (typeof raw !== 'string') return undefined
+  const v = raw.trim().toLowerCase()
+  if (v === 'dsh' || v === 'agy' || v === 'grok') return v
+  return undefined
+}
+
+/** 计算生效的运行引擎：单 Agent 覆盖 → 全局配置 → 默认 dsh。 */
+export function resolveRunAgent(agentRunAgent?: RunAgentMode, globalRunAgent?: RunAgentMode): RunAgentMode {
+  return agentRunAgent ?? globalRunAgent ?? DEFAULT_RUN_AGENT
 }
 
 /** 合法权限保留；缺字段或非法回退完全访问。 */

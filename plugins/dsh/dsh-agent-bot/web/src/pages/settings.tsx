@@ -29,6 +29,7 @@ type Settings = {
   pending_questionnaire_max_days?: number
   patrol_interval_minutes?: number
   use_hub_experts?: boolean
+  run_agent?: 'dsh' | 'agy' | 'grok'
   default_agent_id?: string
   configDir?: string
   providers?: { id: string; label?: string }[]
@@ -42,6 +43,7 @@ export function SettingsPage() {
   const [days, setDays] = useState('7')
   const [patrol, setPatrol] = useState('3')
   const [hub, setHub] = useState(true)
+  const [runAgent, setRunAgent] = useState<'dsh' | 'agy' | 'grok'>('dsh')
   const [defaultAgentId, setDefaultAgentId] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -58,6 +60,7 @@ export function SettingsPage() {
     setDays(String(r.value.pending_questionnaire_max_days ?? 7))
     setPatrol(String(r.value.patrol_interval_minutes ?? 3))
     setHub(r.value.use_hub_experts !== false)
+    setRunAgent(r.value.run_agent === 'agy' || r.value.run_agent === 'grok' ? r.value.run_agent : 'dsh')
     setDefaultAgentId(r.value.default_agent_id ?? '')
     if (la.ok && la.value) {
       setAgents(Array.isArray(la.value) ? la.value : la.value.agents || [])
@@ -72,6 +75,7 @@ export function SettingsPage() {
       pending_questionnaire_max_days: days.trim(),
       patrol_interval_minutes: patrol.trim(),
       use_hub_experts: hub,
+      run_agent: runAgent,
       default_agent_id: defaultAgentId,
     })
     setSaving(false)
@@ -113,6 +117,25 @@ export function SettingsPage() {
           </SettingRow>
           <SettingRow label="巡检间隔" htmlFor="st-patrol" hint="分钟，1–60，默认 3。只兜问卷到期、会话没了和投递失败。">
             <Input id="st-patrol" className="w-full tabular-nums" type="number" min={1} max={60} step={1} value={patrol} onChange={(e) => setPatrol(e.target.value)} />
+          </SettingRow>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>运行引擎（run-agent）</CardTitle>
+          <CardDescription>控制未单独覆写的智能体默认走哪个执行后端；也可在「Agents」页按岗位分别覆写。</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SettingRow label="默认运行引擎" htmlFor="st-run-agent" hint="默认 dsh（支持完整协作看板工具）；agy / grok 走本机已登录 CLI 的 headless 模式。">
+            <NativeSelect
+              id="st-run-agent"
+              value={runAgent}
+              onChange={(e) => setRunAgent((e.target.value === 'agy' || e.target.value === 'grok' ? e.target.value : 'dsh'))}
+            >
+              <option value="dsh">DSH 原生运行时（默认）</option>
+              <option value="agy">Antigravity CLI（agy cli）</option>
+              <option value="grok">Grok CLI（grok cli）</option>
+            </NativeSelect>
           </SettingRow>
         </CardContent>
       </Card>

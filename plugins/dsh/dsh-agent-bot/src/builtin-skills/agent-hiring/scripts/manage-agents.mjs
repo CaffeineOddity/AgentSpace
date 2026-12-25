@@ -23,6 +23,7 @@ const SLUG_RE = /^[a-z][a-z0-9_-]*$/
 const MANAGED_LINKS_FILE = '.agent-bot-managed.json'
 const PERMISSION_MODES = new Set(['danger-full-access', 'workspace-write', 'read-only'])
 const CONCURRENCIES = new Set(['serial', 'concurrent'])
+const RUN_AGENT_MODES = new Set(['dsh', 'agy', 'grok'])
 const CEO_ONLY_SKILL_IDS = new Set(['agent-hiring'])
 const CEO_ONLY_GROUP_IDS = new Set(['builtin-ceo-management'])
 
@@ -176,6 +177,16 @@ function parseModelFlag(raw) {
   return { provider: trimmed.slice(0, slash).trim(), model: trimmed.slice(slash + 1).trim() }
 }
 
+function parseRunAgentFlag(raw) {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim().toLowerCase()
+  if (trimmed === '' || trimmed === 'default' || trimmed === 'inherit') return null
+  if (!RUN_AGENT_MODES.has(trimmed)) {
+    fail(`--run-agent 无效: "${raw}"（仅支持 dsh | agy | grok | default）`)
+  }
+  return trimmed
+}
+
 function cmdList(dir) {
   const { core, agents, skillGroups, skillsMap } = loadState(dir)
   const limit = maxAgentsLimit()
@@ -211,6 +222,7 @@ function cmdList(dir) {
       permissionMode: a.permission_mode || 'danger-full-access',
       concurrency: a.concurrency || 'serial',
       model: a.model ? `${a.model.provider}/${a.model.model}` : null,
+      runAgent: a.run_agent || null,
       lastActiveAt: lastActiveAt(a),
     })),
   })
@@ -352,6 +364,7 @@ function cmdHire(dir, flags) {
   )
 
   const parsedModel = parseModelFlag(flags.model)
+  const parsedRunAgent = parseRunAgentFlag(flags['run-agent'])
 
   const agent = {
     id,
@@ -370,6 +383,7 @@ function cmdHire(dir, flags) {
     concurrency,
     needs_target_workspace: Boolean(flags['needs-target-workspace']),
     ...(parsedModel ? { model: parsedModel } : {}),
+    ...(parsedRunAgent ? { run_agent: parsedRunAgent } : {}),
     sessions: {},
   }
 
@@ -391,6 +405,7 @@ function cmdHire(dir, flags) {
       skillGroups: agent.skill_groups,
       needsTargetWorkspace: agent.needs_target_workspace,
       ...(agent.model ? { model: agent.model } : {}),
+      ...(agent.run_agent ? { runAgent: agent.run_agent } : {}),
     },
     roleSkillGroup: skillResolution.roleSkillGroup,
     linkedSkills,
@@ -428,6 +443,9 @@ function cmdUpdate(dir, flags) {
   const parsedModel = parseModelFlag(flags.model)
   if (parsedModel === null) delete current.model
   else if (parsedModel) current.model = parsedModel
+  const parsedRunAgent = parseRunAgentFlag(flags['run-agent'])
+  if (parsedRunAgent === null) delete current.run_agent
+  else if (parsedRunAgent) current.run_agent = parsedRunAgent
 
   let promptText = typeof flags.prompt === 'string' ? flags.prompt.trim() : ''
   if (!promptText && typeof flags['prompt-file'] === 'string' && flags['prompt-file'].trim() !== '') {
@@ -487,6 +505,7 @@ function cmdUpdate(dir, flags) {
       prompt: current.prompt,
       skillGroups: current.skill_groups,
       ...(current.model ? { model: current.model } : {}),
+      ...(current.run_agent ? { runAgent: current.run_agent } : {}),
     },
     roleSkillGroup,
     linkedSkills,

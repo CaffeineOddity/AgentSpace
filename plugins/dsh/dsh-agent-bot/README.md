@@ -23,6 +23,7 @@ DSH **智能体中枢**：skills / prompts / agents CRUD，以及多通道入站
 14. [`agent_ask` 工具（对话流内转交）](docs/specs/15-agent-tool.md)
 15. [内置默认 CEO 大脑与招聘员工技能](docs/specs/17-builtin-ceo-and-hiring-skill.md)
 16. [按 Agent 选模型、任务看板、持久化日志与主动唤醒](docs/specs/18-model-board-logs-proactive.md)
+17. [运行引擎切换（run-agent: dsh | agy | grok）](docs/specs/19-run-agent-backends.md)
 
 ## 当前能力
 

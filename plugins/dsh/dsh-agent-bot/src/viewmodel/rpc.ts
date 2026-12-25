@@ -17,6 +17,7 @@ import {
 import {
   configDirPath,
   copySkillApply,
+  DEFAULT_RUN_AGENT,
   loadConfig,
   loadSkillsMap,
   parseAgentModel,
@@ -24,6 +25,7 @@ import {
   parsePendingQuestionnaireMaxDays,
   parsePermissionMode,
   parsePromptPlacement,
+  parseRunAgent,
   saveConfig,
   type PromptConfig,
   type SkillGroupConfig,
@@ -191,6 +193,7 @@ function parseAgentWrite(payload: Record<string, unknown>): AgentWrite {
     concurrency: payload.concurrency === 'concurrent' ? 'concurrent' : 'serial',
     needs_target_workspace: asBool(payload.needs_target_workspace, false),
     model: parseAgentModel(payload.model),
+    run_agent: parseRunAgent(payload.run_agent),
   }
 }
 
@@ -356,6 +359,7 @@ export async function handleRpc(
             pending_questionnaire_max_days: cfg.pending_questionnaire_max_days,
             patrol_interval_minutes: cfg.patrol_interval_minutes,
             use_hub_experts: cfg.use_hub_experts,
+            run_agent: cfg.run_agent ?? DEFAULT_RUN_AGENT,
             default_agent_id: cfg.default_agent_id ?? '',
             configDir: configDirPath(),
             providers: host.listProviders(),
@@ -379,6 +383,19 @@ export async function handleRpc(
         }
         const hubRaw = p.use_hub_experts
         const hub = hubRaw === undefined ? cfg.use_hub_experts : (hubRaw === true || hubRaw === 'true')
+        let runAgent = cfg.run_agent
+        if (p.run_agent !== undefined) {
+          const rawRunAgent = asString(p.run_agent).trim()
+          if (rawRunAgent === '' || rawRunAgent === DEFAULT_RUN_AGENT) {
+            runAgent = undefined
+          } else {
+            const parsed = parseRunAgent(rawRunAgent)
+            if (parsed === undefined) {
+              return { ok: false, error: `bad-request: run_agent 须为 dsh | agy | grok，收到 ${rawRunAgent}` }
+            }
+            runAgent = parsed
+          }
+        }
         let defaultAgentId = cfg.default_agent_id
         if (p.default_agent_id !== undefined) {
           const nextDefault = asString(p.default_agent_id).trim()
@@ -395,6 +412,7 @@ export async function handleRpc(
           pending_questionnaire_max_days: days,
           patrol_interval_minutes: patrolMinutes,
           use_hub_experts: hub,
+          run_agent: runAgent,
           default_agent_id: defaultAgentId,
         })
         return {
@@ -403,6 +421,7 @@ export async function handleRpc(
             saved: true,
             pending_questionnaire_max_days: days,
             patrol_interval_minutes: patrolMinutes,
+            run_agent: runAgent ?? DEFAULT_RUN_AGENT,
             default_agent_id: defaultAgentId ?? '',
           },
         }

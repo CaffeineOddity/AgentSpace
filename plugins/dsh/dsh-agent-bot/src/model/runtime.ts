@@ -5,7 +5,24 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveAgentLifecycle } from './ask.js'
-import { DEFAULT_PERMISSION_MODE, parseAgentModel, parsePermissionMode, type AgentModelConfig, type PermissionMode } from './config.js'
+import {
+  DEFAULT_PERMISSION_MODE,
+  DEFAULT_RUN_AGENT,
+  parseAgentModel,
+  parsePermissionMode,
+  parseRunAgent,
+  type AgentModelConfig,
+  type PermissionMode,
+  type RunAgentMode,
+} from './config.js'
+import {
+  CliAgentAdapter,
+  CliSessionStore,
+  createCliStrategy,
+  spawnCliProcess,
+  type CliProcessExecutor,
+  type CliRunAgentMode,
+} from './cli-runner.js'
 import { UNKNOWN_PROMPT_VARIABLE_FALLBACK, unknownPromptVariableNames } from './prompts.js'
 
 /** agents 服务最小面。 */
@@ -75,6 +92,10 @@ export interface HostServices {
   llm?: () => LlmDirectoryLike | undefined
   /** 可选：agent 会话 setup 时挂载 scoped 看板工具。缺省不注册工具。 */
   toolsMount?: () => ToolsMountHook | undefined
+  /** 可选：外部 CLI（agy / grok）子进程执行器（测试可注入假实现）。 */
+  cliExecutor?: CliProcessExecutor
+  /** 可选：外部 CLI 回合结束回到 idle 时的通知回调。 */
+  onCliIdle?: (sessionId: string) => void
 }
 
 /** ensureAgent 入参。cwd 必须是 agent.workspace。 */
@@ -89,6 +110,8 @@ export interface EnsureAgentInput {
   permissionMode: PermissionMode
   /** 可选单 agent 专属模型；省略时跟随宿主 agentDefaultModel。 */
   model?: AgentModelConfig
+  /** 可选运行引擎（dsh | agy | grok）；缺省 dsh。 */
+  runAgent?: RunAgentMode
   /**
    * 挂进 cwd 对应工作区后是否改标题。缺省改成 `agent_<名>`。
    * 仅当 cwd 不是该 agent 的 workspace、不能改别人的工作区标题时才关。直连不再走这条。
@@ -189,12 +212,15 @@ export function applyFullAccess(session: AgentSessionLike): void {
 /** 创建运行时。handles 按 sessionId 去重；同 id 并发 ensure 共用 opening。 */
 export function createAgentRuntime(host: HostServices): AgentRuntime {
   const handles = new Map<string, AgentHandleLike>()
+  const cliAdapters = new Map<string, { mode: CliRunAgentMode; adapter: CliAgentAdapter }>()
+  const cliStore = new CliSessionStore()
   const opening = new Map<string, Promise<AgentLike>>()
   const lastVars = new Map<string, Record<string, string>>()
   const toolHooks = new Map<string, ToolsMountHook | undefined>()
   const _identities = new Map<string, { agentId: string; agentName: string }>()
 
   async function isPersisted(sessionId: string): Promise<boolean> {
+    if (cliStore.has(sessionId)) return true
     const persistence = host.sessionPersistence()
     if (persistence === undefined) {
       const sessions = host.sessions()
@@ -202,6 +228,39 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
     }
     const headers = await persistence.list()
     return headers.some((header) => header.id === sessionId)
+  }
+
+  async function openCliAgent(input: EnsureAgentInput, mode: CliRunAgentMode): Promise<AgentLike> {
+    if (input.sessionId.trim() === '') throw new Error('agent-bot: sessionId 不可为空')
+    if (input.cwd.trim() === '') throw new Error('agent-bot: cwd 不可为空')
+    const existing = cliAdapters.get(input.sessionId)
+    if (existing !== undefined && existing.mode === mode) {
+      existing.adapter.updateContext({
+        promptText: input.promptText,
+        variables: input.variables,
+        permissionMode: input.permissionMode,
+        model: parseAgentModel(input.model),
+      })
+      return existing.adapter
+    }
+    if (existing !== undefined) {
+      cliAdapters.delete(input.sessionId)
+      await existing.adapter.dispose().catch(() => undefined)
+    }
+    const adapter = new CliAgentAdapter({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      permissionMode: input.permissionMode,
+      promptText: input.promptText,
+      variables: input.variables,
+      model: parseAgentModel(input.model),
+      strategy: createCliStrategy(mode),
+      executor: host.cliExecutor ?? spawnCliProcess,
+      store: cliStore,
+      onIdle: host.onCliIdle,
+    })
+    cliAdapters.set(input.sessionId, { mode, adapter })
+    return adapter
   }
 
   function isArchived(sessionId: string): boolean {
@@ -287,7 +346,13 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
       const key = input.sessionId
       const pending = opening.get(key)
       if (pending !== undefined) return pending
+      const mode = parseRunAgent(input.runAgent) ?? DEFAULT_RUN_AGENT
       const job = (async () => {
+        if (mode === 'agy' || mode === 'grok') {
+          const adapter = await openCliAgent(input, mode)
+          _identities.set(input.sessionId, { agentId: input.agentId, agentName: input.agentName })
+          return adapter
+        }
         let agent: AgentLike
         try {
           agent = await openAgent(input)
@@ -317,8 +382,13 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
     isPersisted,
     isArchived,
     async disposeAll(): Promise<void> {
-      const jobs = [...handles.values()].map((handle) => handle.dispose().catch(() => undefined))
+      const jobs = [
+        ...[...handles.values()].map((handle) => handle.dispose().catch(() => undefined)),
+        ...[...cliAdapters.values()].map((entry) => entry.adapter.dispose().catch(() => undefined)),
+      ]
       handles.clear()
+      cliAdapters.clear()
+      cliStore.resetCache()
       opening.clear()
       lastVars.clear()
       toolHooks.clear()
@@ -326,13 +396,27 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
       await Promise.all(jobs)
     },
     liveCount(): number {
-      return handles.size
+      return handles.size + cliAdapters.size
     },
     identityFor(sessionId: string): { agentId: string; agentName: string } | undefined {
       return _identities.get(sessionId)
     },
     hostAgents() {
-      return host.agents()
+      const native = host.agents()
+      if (cliAdapters.size === 0) return native
+      return {
+        get(id: string): AgentLike | undefined {
+          return cliAdapters.get(id)?.adapter ?? native?.get(id)
+        },
+        async create(options: Record<string, unknown>): Promise<AgentHandleLike> {
+          if (native === undefined) throw new Error('agent-bot: agents 服务不可用')
+          return native.create(options)
+        },
+        async resume(options: Record<string, unknown>): Promise<AgentHandleLike> {
+          if (native === undefined) throw new Error('agent-bot: agents 服务不可用')
+          return native.resume(options)
+        },
+      }
     },
   }
 }

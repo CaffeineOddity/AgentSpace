@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentConfig } from '../config.js'
+import { loadConfig, resolveRunAgent, type AgentConfig } from '../config.js'
 import { touchSession } from '../agents.js'
 import type { EnsureAgentInput, AgentLike } from '../runtime.js'
 import { bindSession } from './binding.js'
@@ -153,18 +153,19 @@ export interface Relay {
   /** 解析该专家在这份任务下应使用的真实 sessionId（槽或新 uuid），并落槽。 */
   resolveSession(agent: AgentConfig, taskId: string, expertId: string, session: 'reuse' | 'new', nowMs: number): string
   /**
-   * 启动一次专家 turn：resolveSession → ensureAgent → followup(包装文本)。
+   * 启动一次专家 turn：ensureAgent → followup(包装文本)。
+   * `sessionId` 必须是调用方已经 resolveSession 好的那一个（assignee / 协作槽 / ensureAgent 三处同一个）；
+   * 本函数**不再**自己解析会话槽（stale AgentConfig 二次解析会生成第二个 uuid，task 记 A、实际跑 B）。
    * 返回实际使用的 { sessionId, kind: 'running' }。不等待 idle。
    */
   startTurn(input: {
+    sessionId: string
     agent: AgentConfig
     taskId: string
     expertId: string
     instruction: string
     mdText: string
     access: 'read' | 'write'
-    session: 'reuse' | 'new'
-    nowMs: number
     variables: Record<string, string>
     promptText: string
     permissionMode: AgentConfig['permission_mode']
@@ -200,7 +201,7 @@ export function wrapDispatchFollowup(input: {
 }
 
 /**
- * 启动一个专家 turn 并写入协作槽。重复启动同 (taskId, expertId) 幂等换 sessionId。
+ * 启动一个专家 turn。`resolveSession` 只由派发方调用一次；`startTurn` 只使用传进来的 sessionId。
  */
 export function buildRelay(host: RelayHost): Relay {
   const writeFence = getWriteFence(host.agents)
@@ -209,7 +210,8 @@ export function buildRelay(host: RelayHost): Relay {
       return resolveCollabSlotSession(agent, taskId, expertId, session, nowMs)
     },
     async startTurn(input) {
-      const sessionId = this.resolveSession(input.agent, input.taskId, input.expertId, input.session, input.nowMs)
+      if (input.sessionId.trim() === '') throw new Error('agent-bot: startTurn 需要已解析的 sessionId')
+      const sessionId = input.sessionId
       // fiber 绑定：被派专家一进来就已经在做这一单，不必自己填 taskId（specs/12 §中继驱动）。
       bindSession(sessionId, input.taskId)
       const followupText = wrapDispatchFollowup({
@@ -234,6 +236,7 @@ export function buildRelay(host: RelayHost): Relay {
         },
         permissionMode: input.permissionMode,
         model: input.agent.model,
+        runAgent: resolveRunAgent(input.agent.run_agent, loadConfig().run_agent),
       }
       await host.ensureAgent(ensureInput)
       const agent = host.agents()?.get(sessionId) as AgentLike | undefined

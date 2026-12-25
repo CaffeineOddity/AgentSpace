@@ -14,6 +14,7 @@ import {
   parseAgentModel,
   parseConcurrency,
   parsePermissionMode,
+  parseRunAgent,
   saveConfig,
   parsePromptPlacement,
   type AgentBotFileConfig,
@@ -22,6 +23,7 @@ import {
   type Concurrency,
   type PermissionMode,
   type PromptPlacement,
+  type RunAgentMode,
   type SkillApplyConfig,
 } from './config.js'
 
@@ -53,6 +55,7 @@ export interface AgentWrite {
   concurrency: Concurrency
   needs_target_workspace: boolean
   model?: AgentModelConfig
+  run_agent?: RunAgentMode
 }
 
 /** 当前 agents 拷贝。 */
@@ -120,6 +123,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
 
   const existing = cfg.agents.find((a) => a.id === id)
   const model = parseAgentModel(input.model)
+  const runAgent = parseRunAgent(input.run_agent)
   const agent: AgentConfig = {
     id,
     name,
@@ -137,6 +141,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
     concurrency: parseConcurrency(input.concurrency),
     needs_target_workspace: input.needs_target_workspace === true,
     ...(model !== undefined ? { model } : {}),
+    ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
     sessions: existing === undefined ? {} : { ...existing.sessions },
   }
   const agents = creating

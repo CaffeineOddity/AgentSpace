@@ -3,7 +3,7 @@
  * 会话拉起、叫醒、重启、救活。运行时依赖 host（ensureAgent / agents）显式传入。
  * 续期计数（renew / missingSince）已落盘在 assignee，由 patrol 的 probeTask 读/写，本模块不持有。
  */
-import type { AgentConfig } from '../config.js'
+import { loadConfig, resolveRunAgent, type AgentConfig } from '../config.js'
 import type { AgentLike } from '../runtime.js'
 import { getAgent as getAgentConfig } from '../agents.js'
 import { marshalText } from './board-tools.js'
@@ -27,6 +27,7 @@ export async function ensureLive(agent: AgentConfig, sessionId: string, host: Re
       variables: {},
       permissionMode: agent.permission_mode,
       model: agent.model,
+      runAgent: resolveRunAgent(agent.run_agent, loadConfig().run_agent),
     })
   } catch (err) {
     console.warn(`agent-bot: 拉起会话 ${sessionId}（agent ${agent.id}）失败: ${(err as Error).message}`)

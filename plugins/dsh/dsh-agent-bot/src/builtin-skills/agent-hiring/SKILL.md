@@ -70,6 +70,7 @@ node .dsh/skills/agent-hiring/scripts/manage-agents.mjs hire \
 - `--skill-groups <组1,组2>`（推荐）：按 `list` 返回的 `availableSkillGroups` 绑定已有技能组并打工作区软链。
 - `--skills <技能1,技能2>`（推荐）：按 `list` 返回的 `availableSkills` 挑选单个技能，自动创建/更新 `role_<slug>` 岗位技能组并打工作区软链（可与 `--skill-groups` 同时使用）。
 - `--model <provider/model>`（可选）：为该员工指定专属模型；传 `default` 或不传则跟随 DSH 全局默认模型。
+- `--run-agent <dsh|agy|grok|default>`（可选）：指定该员工的运行引擎（`dsh` 原生、`agy` CLI 或 `grok` CLI）；缺省或传 `default` 继承全局设置（默认 `dsh`）。
 - `--needs-target-workspace`（可选开关）：研发/设计类岗位建议开启，派发时要求传入业务项目绝对路径。
 - `--permission <danger-full-access|workspace-write|read-only>`（可选，默认 `danger-full-access`）。
 - `--concurrency <serial|concurrent>`（可选，默认 `serial`）。

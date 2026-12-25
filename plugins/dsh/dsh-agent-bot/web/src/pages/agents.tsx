@@ -13,6 +13,7 @@ import { rpc } from '../api'
 import { pickDirectory } from '../directory'
 
 type AgentModel = { provider: string; model: string }
+type RunAgentMode = 'dsh' | 'agy' | 'grok'
 type Agent = {
   id: string
   name: string
@@ -30,6 +31,7 @@ type Agent = {
   concurrency?: string
   needs_target_workspace?: boolean
   model?: AgentModel
+  run_agent?: RunAgentMode
 }
 type ModelCatalog = {
   defaultModel: AgentModel | null
@@ -43,6 +45,12 @@ const PERM: Record<string, string> = {
   'danger-full-access': '完全访问',
   'workspace-write': '工作区可写',
   'read-only': '只读',
+}
+
+const RUN_AGENT_LABEL: Record<string, string> = {
+  dsh: 'DSH 原生',
+  agy: 'agy cli',
+  grok: 'grok cli',
 }
 
 function unique(ids: string[]) {
@@ -74,7 +82,7 @@ function workspaceTargets(apply: Apply) {
 const empty = {
   name: '', slug: '', description: '', workspace: '', prompt: '', placement: 'system', groups: [] as string[],
   append: true, reuse: true, bySender: false, timeout: '30', permission: 'danger-full-access',
-  concurrency: 'serial', needsTarget: false, modelKey: '',
+  concurrency: 'serial', needsTarget: false, modelKey: '', runAgent: '',
 }
 
 function encodeModelKey(model?: AgentModel | null): string {
@@ -140,6 +148,7 @@ export function AgentsPage() {
       concurrency: agent.concurrency === 'concurrent' ? 'concurrent' : 'serial',
       needsTarget: !!agent.needs_target_workspace,
       modelKey: encodeModelKey(agent.model),
+      runAgent: agent.run_agent || '',
     } : empty)
     const opts = workspaceTargets(apply)
     setToolKey(opts[0] ? opts[0].tool + '\t' + opts[0].slot : '')
@@ -157,6 +166,7 @@ export function AgentsPage() {
       session_timeout_minutes: Number(form.timeout), concurrency: form.concurrency,
       needs_target_workspace: form.needsTarget,
       model: decodeModelKey(form.modelKey),
+      run_agent: form.runAgent || undefined,
     })
     if (!r.ok) { toast.error(r.error || '保存失败'); return }
     const dropped = r.value?.droppedSkillGroupIds || []
@@ -200,11 +210,12 @@ export function AgentsPage() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <b>{a.name}</b>
+                {a.run_agent ? <Badge variant="secondary" className="font-mono text-xs">run: {RUN_AGENT_LABEL[a.run_agent] || a.run_agent}</Badge> : null}
                 {a.model ? <Badge variant="outline" className="font-mono text-xs">{a.model.provider}/{a.model.model}</Badge> : null}
               </div>
               {a.description ? <p className="text-sm text-muted-foreground">{a.description}</p> : null}
               <div className="mt-1 flex flex-wrap gap-1">{(a.skill_groups || []).map((id) => <Badge key={id} variant="secondary">{groups[id]?.name || id}</Badge>)}</div>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">workspace: {a.workspace || '—'} · prompt: {(a.prompt || '').trim() ? a.prompt + '(system)' : 'default(system)'} · 模型: {a.model ? `${a.model.provider}/${a.model.model}` : '跟随全局默认'} · {PERM[a.permission_mode || ''] || a.permission_mode} · 会话: {a.reuse_session !== false ? '续接' : '不复用'}{a.session_by_sender ? '/按人' : ''}{a.reuse_session !== false && a.session_timeout_minutes ? '/' + a.session_timeout_minutes + 'min' : ''}{a.concurrency === 'concurrent' ? ' · 并发' : ''}{a.needs_target_workspace ? ' · 需目标目录' : ''}</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">workspace: {a.workspace || '—'} · prompt: {(a.prompt || '').trim() ? a.prompt + '(system)' : 'default(system)'} · 引擎: {a.run_agent ? (RUN_AGENT_LABEL[a.run_agent] || a.run_agent) : '跟随全局'} · 模型: {a.model ? `${a.model.provider}/${a.model.model}` : '跟随全局默认'} · {PERM[a.permission_mode || ''] || a.permission_mode} · 会话: {a.reuse_session !== false ? '续接' : '不复用'}{a.session_by_sender ? '/按人' : ''}{a.reuse_session !== false && a.session_timeout_minutes ? '/' + a.session_timeout_minutes + 'min' : ''}{a.concurrency === 'concurrent' ? ' · 并发' : ''}{a.needs_target_workspace ? ' · 需目标目录' : ''}</p>
             </div>
             <Button variant="ghost" onClick={() => openEditor(a)}>编辑</Button>
             <Button variant="ghost" className="text-destructive" onClick={() => void remove(a)}>删除</Button>
@@ -239,6 +250,14 @@ export function AgentsPage() {
               <NativeSelect value={form.placement} disabled={!form.prompt} onChange={(e) => set('placement', e.target.value)}>
                 <option value="system">系统提示词</option>
                 <option value="user">追加到用户对话</option>
+              </NativeSelect>
+            </Field>
+            <Field label="运行引擎 (run-agent)" hint="留空跟随全局设置（默认 dsh）；agy / grok 走本机已登录 CLI 的 headless 模式。">
+              <NativeSelect value={form.runAgent} onChange={(e) => set('runAgent', e.target.value)}>
+                <option value="">跟随全局设置</option>
+                <option value="dsh">DSH 原生运行时 (dsh)</option>
+                <option value="agy">Antigravity CLI (agy cli)</option>
+                <option value="grok">Grok CLI (grok cli)</option>
               </NativeSelect>
             </Field>
             <Field label="专属模型" hint="留空跟随 DSH 全局默认模型；切换后对新建或重建会话生效。">

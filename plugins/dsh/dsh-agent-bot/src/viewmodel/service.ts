@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { planSession, prepareAsk, settleAskRound, startFollowupTurn, summarizeOwnedInterval, toMarkdownMessages } from '../model/ask.js'
 import type { FollowupAgent as FollowupAgentLike } from '../model/ask.js'
 import { getAgent as getAgentConfig, listAgents as listAgentConfigs, touchSession } from '../model/agents.js'
-import { loadConfig } from '../model/config.js'
+import { loadConfig, resolveRunAgent } from '../model/config.js'
 import { directAskPlacement } from '../model/direct-ask.js'
 import { appendLog } from './rpc.js'
 import { assemblePromptText, appendPromptToUserContext, getPrompt, promptFingerprintFor, promptVariableNames, skillToolNamesForAgent } from '../model/prompts.js'
@@ -21,7 +21,7 @@ import { createAgentRuntime, type HostServices } from '../model/runtime.js'
 import type { AgentConfig } from '../model/config.js'
 import { registerBoardTools } from '../model/teamwork/board-tools.js'
 import { createPatrol } from '../model/teamwork/patrol.js'
-import { describeTasks, listTasksIn, filterByConversation, moveTask, readTask as readTaskModel, writeTask as writeTaskModel, type GroupMember } from '../model/teamwork/task-board.js'
+import { describeTasks, listTasksIn, filterByConversation, moveTask, readTask as readTaskModel, writeTask as writeTaskModel, clearPendingHuman, type GroupMember } from '../model/teamwork/task-board.js'
 import { boundTaskId, unbindSession } from '../model/teamwork/binding.js'
 import { ensureHandoffJob, isCrossSessionHandoff, isHandoffTask } from '../model/teamwork/handoff-task.js'
 import { taskSlotKey } from '../model/teamwork/relay.js'
@@ -224,7 +224,7 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
     if (boundBefore === undefined || pendingBefore === undefined) return
     const t = readTaskModel('running', boundBefore)
     if (t?.pendingHuman === undefined || t.pendingHuman.askedAt !== pendingBefore) return
-    t.pendingHuman = undefined
+    clearPendingHuman(t)
     writeTaskModel('running', t)
   }
 
@@ -314,6 +314,7 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
   // 看板工具挂载：每个 agent 会话 setup 时 scoped 注册。identity 从运行时会话映射解析。
   const hostWithMount: HostServices = {
     ...host,
+    onCliIdle: (sid) => service_notifyIdle(sid),
     toolsMount: () => (sessionId, agentId, agentName, agentCtx) => {
       registerBoardTools(agentCtx, {
         conversationKeyFor: (providerId, parts) => conversationKeyFor(providerId, parts),
@@ -422,6 +423,7 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
         variables: { ...values, ...boardCtx.variables },
         permissionMode: live.permission_mode,
         model: live.model,
+        runAgent: resolveRunAgent(live.run_agent, loadConfig().run_agent),
       })
       const followupContext =
         live.prompt_placement === 'user'
