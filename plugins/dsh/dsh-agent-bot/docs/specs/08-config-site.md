@@ -11,6 +11,7 @@
 | `/agent-bot` 或 `/agent-bot/skills` | [5. Skills](./05-skills.md)：页内 Tab「技能仓 / skills组」；技能仓添加目录、每行扫描/删除（桌面原生弹窗，移动端列表） |
 | `/agent-bot/prompts` | [6. Prompts](./06-prompts.md) CRUD |
 | `/agent-bot/agents` | [7. Agents](./07-agent-tab.md) CRUD；workspace 同技能仓选目录 |
+| `/agent-bot/workspace` | [20. Workspace](./20-workspace-tab.md)：列出 DSH 全部工作区并应用项目级技能（含 `.agents/skills`） |
 | `/agent-bot/settings` | 全局 `pending_questionnaire_max_days`、`patrol_interval_minutes`、专家清单开关、配置目录只读、在线 Provider 列表 |
 | `/agent-bot/log` | 启动/ask/扫描日志尾 |
 
@@ -21,6 +22,7 @@ Host RPC：`POST /agent-bot-rpc`，信封 `{ endpoint, payload }`（避免该 ds
 - `list` / `saveSkillRoots`（payload `{ skill_roots: string[] }`） / `scanSkills`（payload `{ root? }`：空则扫全部根；有 `root` 则只扫该已配置根并合并进 `skills-map`。扫描后若有对应根 `.agentbot/linkmap.json` 则套用分组；value 含 `skills`、`groupsApplied`、顶层 `skill_apply`） / `saveSkillGroups` / `applyGlobalSkillGroups`（payload `{ tool, slot, groupIds }`，`slot` 必须是 `global`，目录来自 `skill_apply[tool].global`；配置站 skills组「应用全局」弹窗调用） / `listDirectories`（payload `{ path? }`，空则家目录；只列子目录，移动端列表浏览用） / `pickDirectory`（无 payload；打开宿主系统选文件夹弹窗，value `{ path: string | null }`，null 表示取消）
 - `listPrompts` / `savePrompts`
 - `listAgents` / `saveAgent` / `deleteAgent` / `applySkillGroups`（payload `{ id, tool, slot, groupIds }`，`slot` 不得为 `global`；`groupIds` 为当前勾选、不得为空；目录来自顶层 `skill_apply[tool][slot]`，`{workspace}` 用该 agent；成功后写回 `agents[].skill_groups`；配置站 Agents 编辑弹窗「应用到工作区」调用） / `clearSession`
+- `listWorkspaces` / `applyWorkspaceSkillGroups`（见 [20. Workspace](./20-workspace-tab.md)）
 - `settings` / `saveSettings`
 - `status`（providers、日志尾）
 

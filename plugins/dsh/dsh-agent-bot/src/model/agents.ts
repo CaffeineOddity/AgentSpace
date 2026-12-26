@@ -3,7 +3,7 @@
  * 保存组列表本身不打软链；软链只走 applySkillGroups（E4）。
  * 开关字段直绑、不取反。sessions 由 ask 收口 touchSession 维护，本模块不手填。
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -250,6 +250,53 @@ export function applySkillGroups(agentId: string, tool: string, slot: string, gr
   applySkillGroupsAt(agentId, tool, slot, groupIds, homedir())
 }
 
+/** 将选中的技能组软链到指定工作区目录的某个非 global 工具槽（不修改 agents.json）。 */
+export interface ApplyWorkspaceSkillsResult {
+  destDir: string
+  linked: string[]
+  groupIds: string[]
+}
+
+/**
+ * 给任意已存在的工作区目录应用项目级技能组（见 docs/specs/20-workspace-tab.md）。
+ * 只清理目标工具目录中本插件托管的旧软链；不改动 agents.json。
+ */
+export function applySkillGroupsToDir(
+  workspacePath: string,
+  tool: string,
+  slot: string,
+  groupIds: string[],
+  home: string,
+): ApplyWorkspaceSkillsResult {
+  if (slot.trim() === 'global') throw new Error('agent-bot: global 槽请在 skills组页应用全局')
+  if (groupIds.length === 0) throw new Error('agent-bot: 请先选择技能组')
+  const resolvedWorkspace = resolveWorkspacePath(workspacePath)
+  if (!existsSync(resolvedWorkspace)) {
+    throw new Error(`agent-bot: 工作区目录不存在: ${resolvedWorkspace}`)
+  }
+  let st
+  try {
+    st = statSync(resolvedWorkspace)
+  } catch (err) {
+    throw new Error(`agent-bot: 无法读取工作区目录 ${resolvedWorkspace}: ${(err as Error).message}`)
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`agent-bot: 工作区路径不是目录: ${resolvedWorkspace}`)
+  }
+  const cfg = loadConfig()
+  const dropped: string[] = []
+  const validGroupIds = uniqueStrings(groupIds, new Set(Object.keys(cfg.skill_groups)), dropped)
+  if (validGroupIds.length === 0) throw new Error('agent-bot: 请先选择技能组')
+  const destDir = resolveSkillApplyDir(cfg.skill_apply, resolvedWorkspace, tool, slot, home)
+  const wanted = resolveWantedLinks(cfg, validGroupIds)
+  writeSkillLinks(destDir, wanted)
+  return {
+    destDir,
+    linked: wanted.map((item) => item.name),
+    groupIds: validGroupIds,
+  }
+}
+
 /** 与 applySkillGroups 相同，家目录显式传入（测试用临时目录，避免写真实 ~）。 */
 export function applySkillGroupsAt(
   agentId: string,
@@ -259,19 +306,13 @@ export function applySkillGroupsAt(
   home: string,
 ): void {
   if (agentId.trim() === '') throw new Error('agent-bot: agent id 不可为空')
-  if (slot.trim() === 'global') throw new Error('agent-bot: global 槽请在 skills组页应用全局')
-  if (groupIds.length === 0) throw new Error('agent-bot: 请先选择技能组')
   const cfg = loadConfig()
   const agent = cfg.agents.find((a) => a.id === agentId)
   if (agent === undefined) throw new Error(`agent-bot: 未知 agent ${agentId}`)
-  const dropped: string[] = []
-  const skill_groups = uniqueStrings(groupIds, new Set(Object.keys(cfg.skill_groups)), dropped)
-  if (skill_groups.length === 0) throw new Error('agent-bot: 请先选择技能组')
-  const destDir = resolveSkillApplyDir(cfg.skill_apply, agent.workspace, tool, slot, home)
-  writeSkillLinks(destDir, resolveWantedLinks(cfg, skill_groups))
+  const applied = applySkillGroupsToDir(agent.workspace, tool, slot, groupIds, home)
   persistAgents(
     cfg,
-    cfg.agents.map((a) => (a.id === agentId ? { ...copyAgent(a), skill_groups } : copyAgent(a))),
+    cfg.agents.map((a) => (a.id === agentId ? { ...copyAgent(a), skill_groups: applied.groupIds } : copyAgent(a))),
   )
 }
 

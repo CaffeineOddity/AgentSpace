@@ -6,9 +6,12 @@ import '@deepseek-ai/dsh-host-webserver' // 激活 Context.webServer 类型扩�
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { homedir } from 'node:os'
 import { watchConfig } from './model/config.js'
 import { ensureBuiltinCeo } from './model/builtin-ceo.js'
 import { listAgents } from './model/agents.js'
+import type { WorkspaceRegistryLike } from './model/runtime.js'
+import { listDshWorkspaces } from './model/workspaces.js'
 import { appendLog, registerRpcRoute } from './viewmodel/rpc.js'
 import { createAgentBotService, hostServicesFromContext } from './viewmodel/service.js'
 import { registerConfigSite } from './view/config-site/serve.js'
@@ -203,6 +206,8 @@ export function apply(ctx: Context, config: AgentBotConfig = {}): void {
     listModels: () => service.listModels(),
     reconcileAll: () => service.reconcileAll(),
     proactiveAsk: (req) => service.proactiveAsk(req),
+    listWorkspaces: () =>
+      listDshWorkspaces(get?.('workspaceRegistry') as WorkspaceRegistryLike | undefined, homedir()),
   })
   const disposePage = registerConfigSite(ctx)
   const disposeTool = tools ? registerAgentAskTool(tools, service) : undefined

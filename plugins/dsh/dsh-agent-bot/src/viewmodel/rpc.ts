@@ -37,6 +37,7 @@ import { appendPersistedLog, readPersistedLogs, type LogKind } from '../model/lo
 import { listPrompts, savePrompts, type PromptListItem } from '../model/prompts.js'
 import { pickNativeDirectory, runNativeCommand } from '../model/pick-directory.js'
 import { listDirectories, listSkillGroups, listSkills, saveSkillGroups, saveSkillRoots, scanSkills } from '../model/skills.js'
+import { applyWorkspaceSkillGroups, type ListWorkspacesResult } from '../model/workspaces.js'
 import { listBindings, unbindSession } from '../model/teamwork/binding.js'
 import { listTasksIn, moveTask, readTask } from '../model/teamwork/task-board.js'
 import type {
@@ -69,6 +70,8 @@ export interface AgentBotRpcHost {
   proactiveAsk?(req: AgentProactiveAskRequest): Promise<AgentProactiveAskResponse>
   /** 打开系统选文件夹；未注入则走本机 osascript/zenity。测试注入假实现。 */
   pickDirectory?(): Promise<string | null>
+  /** 列出当前 DSH 宿主登记的工作区清单（供 /agent-bot/workspace 使用）。 */
+  listWorkspaces?(): Promise<ListWorkspacesResult>
 }
 
 const LOG_LIMIT = 200
@@ -371,6 +374,31 @@ export async function handleRpc(
         const p = asRecord(payload)
         applySkillGroups(asString(p.id), asString(p.tool), asString(p.slot), asStringArray(p.groupIds))
         return { ok: true, value: { applied: true } }
+      }
+      case 'listWorkspaces': {
+        const cfg = loadConfig()
+        const listed = host.listWorkspaces
+          ? await host.listWorkspaces()
+          : { available: false, workspaces: [] }
+        return {
+          ok: true,
+          value: {
+            available: listed.available,
+            workspaces: listed.workspaces,
+            skill_apply: copySkillApply(cfg.skill_apply),
+            skill_groups: listSkillGroups(),
+          },
+        }
+      }
+      case 'applyWorkspaceSkillGroups': {
+        const p = asRecord(payload)
+        const result = applyWorkspaceSkillGroups(
+          asString(p.path),
+          asString(p.tool),
+          asString(p.slot),
+          asStringArray(p.groupIds),
+        )
+        return { ok: true, value: { applied: true, ...result } }
       }
       case 'clearSession': {
         const p = asRecord(payload)

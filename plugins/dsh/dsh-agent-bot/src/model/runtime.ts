@@ -62,16 +62,23 @@ export interface SystemPromptService {
   section?(opts: { name: string; order?: number; text: string }): void
 }
 
-/** 已登记的 workspace 最小面：挂会话 + 改 GUI 标题。 */
+/** 已登记的 workspace 最小面：只读投影 + 挂会话 + 改 GUI 标题。 */
 export interface WorkspaceLike {
-  title?: string
+  readonly id?: string
+  readonly path?: string
+  readonly title?: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
+  readonly sessionIds?: readonly string[]
+  status?(): Promise<'ok' | 'missing-dir'>
   attachSession(sessionId: string): Promise<void>
   setTitle?(title: string): Promise<void>
 }
 
-/** workspace 注册表最小面：归档探测 + 把会话挂进 GUI 分组。 */
+/** workspace 注册表最小面：列举、归档探测 + 把会话挂进 GUI 分组。 */
 export interface WorkspaceRegistryLike {
   archivedSessionIds?: readonly string[]
+  list?(): readonly WorkspaceLike[]
   create?(path: string, title?: string): Promise<WorkspaceLike>
 }
 
