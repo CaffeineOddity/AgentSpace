@@ -21,7 +21,9 @@
   "skill_apply": {
     "dsh": { "global": "~/.dsh/skills", "workspace": "{workspace}/.dsh/skills" },
     "openclaw": { "global": "~/.openclaw/skills", "workspace": "{workspace}/.openclaw/skills" },
-    "claudecode": { "global": "~/.claude/skills", "workspace": "{workspace}/.claude/skills" }
+    "claudecode": { "global": "~/.claude/skills", "workspace": "{workspace}/.claude/skills" },
+    ".agents": { "workspace": "{workspace}/.agents/skills" },
+    ".gemini": { "global": "~/.gemini/config/skills" }
   },
   "pending_questionnaire_max_days": 7,
   "patrol_interval_minutes": 3,

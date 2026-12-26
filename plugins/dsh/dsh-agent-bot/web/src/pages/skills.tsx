@@ -40,7 +40,7 @@ function slugGroupId(name: string) {
 }
 
 function globalTools(apply: Record<string, Record<string, string>>) {
-  const preferred = ['dsh', 'openclaw', 'claudecode']
+  const preferred = ['dsh', 'openclaw', 'claudecode', '.gemini']
   const names = Object.keys(apply || {})
   const ordered = preferred.filter((t) => names.includes(t)).concat(names.filter((t) => !preferred.includes(t)).sort())
   const opts: { tool: string; path: string }[] = []

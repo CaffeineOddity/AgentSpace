@@ -71,7 +71,7 @@ function unique(ids: string[]) {
 }
 
 function workspaceTargets(apply: Apply) {
-  const preferred = ['dsh', 'openclaw', 'claudecode']
+  const preferred = ['dsh', 'openclaw', 'claudecode', '.agents']
   const names = Object.keys(apply || {})
   const ordered = preferred.filter((t) => names.includes(t)).concat(names.filter((t) => !preferred.includes(t)).sort())
   const opts: { tool: string; slot: string; template: string }[] = []

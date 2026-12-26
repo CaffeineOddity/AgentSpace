@@ -79,8 +79,8 @@
 
 skills组页标题行：「应用全局」与「+ 添加组」同一行。列表不勾选。点「应用全局」弹窗：
 
-- radio 选有 `skill_apply[*].global` 的工具（缺省顺序 dsh / openclaw / claudecode，其余按名排）。
-- 底部 subtitle 显示当前工具的 global 路径模板（如 `~/.dsh/skills`），随 radio 切换。
+- radio 选有 `skill_apply[*].global` 的工具（缺省顺序 dsh / openclaw / claudecode / .gemini，其余按名排）。
+- 底部 subtitle 显示当前工具的 global 路径模板（如 `~/.dsh/skills`、`~/.gemini/config/skills`），随 radio 切换。
 - 多选要软链的技能组；保存调用 RPC。
 
 把选中组里的 skill 软链进该 global 目录（给本机 dsh / openclaw / claudecode 等 agent-ide 工具用）。

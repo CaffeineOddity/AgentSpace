@@ -106,11 +106,38 @@ export type SkillApplySlots = Record<string, string>
 /** 按工具名组织的软链落点。 */
 export type SkillApplyConfig = Record<string, SkillApplySlots>
 
-/** 缺省落点：dsh / openclaw / claudecode 各 global + workspace。 */
+/** 缺省落点：dsh / openclaw / claudecode 各 global + workspace；.agents 仅项目级；.gemini 仅全局。 */
 export const DEFAULT_SKILL_APPLY: SkillApplyConfig = {
   dsh: { global: '~/.dsh/skills', workspace: '{workspace}/.dsh/skills' },
   openclaw: { global: '~/.openclaw/skills', workspace: '{workspace}/.openclaw/skills' },
   claudecode: { global: '~/.claude/skills', workspace: '{workspace}/.claude/skills' },
+  '.agents': { workspace: '{workspace}/.agents/skills' },
+  '.gemini': { global: '~/.gemini/config/skills' },
+}
+
+const LEGACY_DEFAULT_SKILL_APPLY: SkillApplyConfig = {
+  dsh: { global: '~/.dsh/skills', workspace: '{workspace}/.dsh/skills' },
+  openclaw: { global: '~/.openclaw/skills', workspace: '{workspace}/.openclaw/skills' },
+  claudecode: { global: '~/.claude/skills', workspace: '{workspace}/.claude/skills' },
+}
+
+/** 判定磁盘旧配置是否原封不动保存了旧版三项默认 skill_apply，便于无感补齐新增内置落点。 */
+function isExactLegacyDefaultSkillApply(apply: SkillApplyConfig): boolean {
+  const keys = Object.keys(apply)
+  const legacyKeys = Object.keys(LEGACY_DEFAULT_SKILL_APPLY)
+  if (keys.length !== legacyKeys.length) return false
+  for (const tool of legacyKeys) {
+    const curSlots = apply[tool]
+    const legSlots = LEGACY_DEFAULT_SKILL_APPLY[tool]
+    if (curSlots === undefined || legSlots === undefined) return false
+    const curSlotKeys = Object.keys(curSlots)
+    const legSlotKeys = Object.keys(legSlots)
+    if (curSlotKeys.length !== legSlotKeys.length) return false
+    for (const slot of legSlotKeys) {
+      if (curSlots[slot] !== legSlots[slot]) return false
+    }
+  }
+  return true
 }
 
 /** 单 Agent 专属模型（缺省跟随 DSH 全局默认模型）。 */
@@ -687,6 +714,9 @@ export function normalizeSkillApply(raw: unknown): SkillApplyConfig {
       slots[slot] = path
     }
     out[tool] = slots
+  }
+  if (isExactLegacyDefaultSkillApply(out)) {
+    return defaultSkillApply()
   }
   return out
 }

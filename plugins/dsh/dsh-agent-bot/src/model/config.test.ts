@@ -123,6 +123,8 @@ describe('normalize', () => {
       dsh: { global: '~/.dsh/skills', workspace: '{workspace}/.dsh/skills' },
       openclaw: { global: '~/.openclaw/skills', workspace: '{workspace}/.openclaw/skills' },
       claudecode: { global: '~/.claude/skills', workspace: '{workspace}/.claude/skills' },
+      '.agents': { workspace: '{workspace}/.agents/skills' },
+      '.gemini': { global: '~/.gemini/config/skills' },
     })
   })
 
@@ -183,6 +185,15 @@ describe('normalize', () => {
       agents: [{ id: 'a1', name: 'x' }],
     })
     expect(custom.skill_apply).toEqual({ dsh: { workspace: '{workspace}/skills' } })
+    const legacy = normalize({
+      skill_apply: {
+        dsh: { global: '~/.dsh/skills', workspace: '{workspace}/.dsh/skills' },
+        openclaw: { global: '~/.openclaw/skills', workspace: '{workspace}/.openclaw/skills' },
+        claudecode: { global: '~/.claude/skills', workspace: '{workspace}/.claude/skills' },
+      },
+    })
+    expect(legacy.skill_apply['.agents']).toEqual({ workspace: '{workspace}/.agents/skills' })
+    expect(legacy.skill_apply['.gemini']).toEqual({ global: '~/.gemini/config/skills' })
   })
 
   it('合法问卷天数保留；agent 无 id 丢弃', () => {
