@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { planSession, prepareAsk, settleAskRound, startFollowupTurn, summarizeOwnedInterval, toMarkdownMessages } from '../model/ask.js'
 import type { FollowupAgent as FollowupAgentLike } from '../model/ask.js'
 import { getAgent as getAgentConfig, listAgents as listAgentConfigs, touchSession } from '../model/agents.js'
-import { loadConfig, resolveRunAgent } from '../model/config.js'
+import { loadConfig, resolveAgyProjectSession, resolveRunAgent } from '../model/config.js'
 import { directAskPlacement } from '../model/direct-ask.js'
 import { appendLog } from './rpc.js'
 import { assemblePromptText, appendPromptToUserContext, getPrompt, promptFingerprintFor, promptVariableNames, skillToolNamesForAgent } from '../model/prompts.js'
@@ -414,6 +414,14 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
         groupSnapshot: groupSnapshotFor(req.meta.providerId, req.meta.sessionParts, live.id),
       })
       const promptTextForAgent = live.prompt_placement === 'user' ? '' : promptText
+      const cfg = loadConfig()
+      const targetForAgy = placement.targetWorkspace !== '' ? placement.targetWorkspace : (req.targetWorkspace ?? '').trim()
+      const agySession = resolveAgyProjectSession(
+        targetForAgy,
+        placement.cwd,
+        live.agy_session,
+        cfg.agy_project_sessions,
+      )
       const agent = await runtime.ensureAgent({
         sessionId: decision.sessionId,
         cwd: placement.cwd,
@@ -423,7 +431,9 @@ export function createAgentBotService(host: HostServices): AgentBotHostService {
         variables: { ...values, ...boardCtx.variables },
         permissionMode: live.permission_mode,
         model: live.model,
-        runAgent: resolveRunAgent(live.run_agent, loadConfig().run_agent),
+        runAgent: resolveRunAgent(live.run_agent, cfg.run_agent),
+        targetWorkspace: targetForAgy !== '' ? targetForAgy : undefined,
+        agySession,
       })
       const followupContext =
         live.prompt_placement === 'user'

@@ -12,7 +12,13 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { configDirPath, type AgentModelConfig, type PermissionMode } from './config.js'
+import {
+  configDirPath,
+  normalizeProjectPathKey,
+  type AgentModelConfig,
+  type AgyProjectSessionBinding,
+  type PermissionMode,
+} from './config.js'
 import { renderPromptVariables } from './prompts.js'
 import type { AgentLike, AgentSessionLike } from './runtime.js'
 
@@ -26,6 +32,12 @@ export interface CliTurnRequest {
   systemPrompt: string
   permissionMode: PermissionMode
   model?: AgentModelConfig
+  /** Antigravity `--project` 参数（尚无 externalId 时使用）。 */
+  agyProject?: string
+  /** Antigravity `--continue` 开关（尚无 externalId 时续接该项目/目录最近已有会话）。 */
+  agyContinueLatest?: boolean
+  /** 附加工作区目录（`--add-dir`）。 */
+  addDirs?: string[]
 }
 
 export interface CliTurnParsed {
@@ -104,7 +116,10 @@ export class CliSessionStore {
   }
 
   has(sessionId: string): boolean {
-    return this.loadAll()[sessionId] !== undefined
+    const all = this.loadAll()
+    if (all[sessionId] !== undefined) return true
+    const prefix = `${sessionId}::`
+    return Object.keys(all).some((key) => key.startsWith(prefix))
   }
 
   set(sessionId: string, runner: CliRunAgentMode, externalId: string): void {
@@ -176,14 +191,32 @@ export class AgyCliStrategy implements CliBackendStrategy {
   }
 
   buildArgs(req: CliTurnRequest): string[] {
+    const isResumingExisting = Boolean(req.externalId) || req.agyContinueLatest === true
     const prompt =
-      !req.externalId && req.systemPrompt.trim() !== ''
+      !isResumingExisting && req.systemPrompt.trim() !== ''
         ? `[System Instructions]\n${req.systemPrompt.trim()}\n\n[User Message]\n${req.userText}`
         : req.userText
 
     const args = ['--print', prompt, '--output-format', 'json']
     if (req.externalId) {
       args.push('--conversation', req.externalId)
+    } else {
+      const project = req.agyProject?.trim() ?? ''
+      if (project !== '') {
+        args.push('--project', project)
+      }
+      if (req.agyContinueLatest === true) {
+        args.push('--continue')
+      }
+    }
+    if (req.addDirs && req.addDirs.length > 0) {
+      const seen = new Set<string>()
+      for (const dir of req.addDirs) {
+        const trimmed = dir.trim()
+        if (trimmed === '' || trimmed === req.cwd || seen.has(trimmed)) continue
+        seen.add(trimmed)
+        args.push('--add-dir', trimmed)
+      }
     }
     if (req.permissionMode === 'danger-full-access') {
       args.push('--dangerously-skip-permissions')
@@ -330,6 +363,10 @@ function extractFollowupText(input: unknown): string {
 export interface CliAgentAdapterOptions {
   sessionId: string
   cwd: string
+  /** 可选目标项目目录；命中 agy 项目绑定时优先切至此目录并把 cwd 挂为 --add-dir。 */
+  targetWorkspace?: string
+  /** 可选 Antigravity 项目已有会话绑定。 */
+  agySession?: AgyProjectSessionBinding
   permissionMode: PermissionMode
   promptText: string
   variables: Record<string, string>
@@ -357,12 +394,16 @@ export class CliAgentAdapter implements AgentLike {
   private variables: Record<string, string>
   private permissionMode: PermissionMode
   private model?: AgentModelConfig
+  private targetWorkspace?: string
+  private agySession?: AgyProjectSessionBinding
 
   constructor(private readonly opts: CliAgentAdapterOptions) {
     this.promptText = opts.promptText
     this.variables = { ...opts.variables }
     this.permissionMode = opts.permissionMode
     this.model = opts.model
+    this.targetWorkspace = opts.targetWorkspace
+    this.agySession = opts.agySession !== undefined ? { ...opts.agySession } : undefined
     const self = this
     this.session = {
       get seq() {
@@ -386,11 +427,15 @@ export class CliAgentAdapter implements AgentLike {
     variables: Record<string, string>
     permissionMode: PermissionMode
     model?: AgentModelConfig
+    targetWorkspace?: string
+    agySession?: AgyProjectSessionBinding
   }): void {
     this.promptText = next.promptText
     this.variables = { ...next.variables }
     this.permissionMode = next.permissionMode
     this.model = next.model
+    this.targetWorkspace = next.targetWorkspace
+    this.agySession = next.agySession !== undefined ? { ...next.agySession } : undefined
   }
 
   private pushEvent(type: string, data?: unknown): void {
@@ -411,21 +456,43 @@ export class CliAgentAdapter implements AgentLike {
           this.promptText.trim() !== ''
             ? renderPromptVariables(this.promptText, this.variables)
             : ''
-        const existingExternalId = this.opts.store.get(this.opts.sessionId, this.opts.strategy.mode)
+        const isAgy = this.opts.strategy.mode === 'agy'
+        const targetWs = this.targetWorkspace?.trim() ?? ''
+        const normalizedTarget = targetWs !== '' ? normalizeProjectPathKey(targetWs) : ''
+        const normalizedCwd = normalizeProjectPathKey(this.opts.cwd)
+        const useTargetCwd =
+          isAgy &&
+          normalizedTarget !== '' &&
+          normalizedTarget !== normalizedCwd &&
+          existsSync(normalizedTarget)
+        const execCwd = useTargetCwd ? normalizedTarget : this.opts.cwd
+        const addDirs = useTargetCwd ? [this.opts.cwd] : undefined
+        const storeKey = useTargetCwd ? `${this.opts.sessionId}::${normalizedTarget}` : this.opts.sessionId
+
+        const storedExternalId = this.opts.store.get(storeKey, this.opts.strategy.mode)
+        const configuredConversationId = isAgy ? this.agySession?.conversation_id : undefined
+        const effectiveExternalId = configuredConversationId ?? storedExternalId
+        const agyProject = isAgy && !effectiveExternalId ? this.agySession?.project : undefined
+        const agyContinueLatest =
+          isAgy && !effectiveExternalId && this.agySession?.continue_latest === true
+
         const bin = this.opts.strategy.resolveBinary()
         const args = this.opts.strategy.buildArgs({
           sessionId: this.opts.sessionId,
-          externalId: existingExternalId,
-          cwd: this.opts.cwd,
+          externalId: effectiveExternalId,
+          cwd: execCwd,
           userText,
           systemPrompt: renderedPrompt,
           permissionMode: this.permissionMode,
           model: this.model,
+          agyProject,
+          agyContinueLatest,
+          addDirs,
         })
         const res = await this.opts.executor.execute({
           bin,
           args,
-          cwd: this.opts.cwd,
+          cwd: execCwd,
           signal: controller.signal,
         })
         if (res.exitCode !== 0) {
@@ -436,10 +503,10 @@ export class CliAgentAdapter implements AgentLike {
         }
         const parsed = this.opts.strategy.parseOutput(
           res.stdout,
-          existingExternalId ?? (this.opts.strategy.mode === 'grok' ? this.opts.sessionId : ''),
+          effectiveExternalId ?? (this.opts.strategy.mode === 'grok' ? this.opts.sessionId : ''),
         )
         if (parsed.externalId) {
-          this.opts.store.set(this.opts.sessionId, this.opts.strategy.mode, parsed.externalId)
+          this.opts.store.set(storeKey, this.opts.strategy.mode, parsed.externalId)
         }
         if (parsed.text !== '') {
           this.pushEvent('assistant/message', {

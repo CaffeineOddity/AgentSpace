@@ -9,9 +9,11 @@ import {
   DEFAULT_PERMISSION_MODE,
   DEFAULT_RUN_AGENT,
   parseAgentModel,
+  parseAgySessionBinding,
   parsePermissionMode,
   parseRunAgent,
   type AgentModelConfig,
+  type AgyProjectSessionBinding,
   type PermissionMode,
   type RunAgentMode,
 } from './config.js'
@@ -112,6 +114,10 @@ export interface EnsureAgentInput {
   model?: AgentModelConfig
   /** 可选运行引擎（dsh | agy | grok）；缺省 dsh。 */
   runAgent?: RunAgentMode
+  /** 可选目标项目目录（`agy` 命中项目会话绑定时切至此目录并把 cwd 挂为 `--add-dir`）。 */
+  targetWorkspace?: string
+  /** 可选 Antigravity 项目已有会话绑定。 */
+  agySession?: AgyProjectSessionBinding
   /**
    * 挂进 cwd 对应工作区后是否改标题。缺省改成 `agent_<名>`。
    * 仅当 cwd 不是该 agent 的 workspace、不能改别人的工作区标题时才关。直连不再走这条。
@@ -233,6 +239,7 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
   async function openCliAgent(input: EnsureAgentInput, mode: CliRunAgentMode): Promise<AgentLike> {
     if (input.sessionId.trim() === '') throw new Error('agent-bot: sessionId 不可为空')
     if (input.cwd.trim() === '') throw new Error('agent-bot: cwd 不可为空')
+    const agySession = parseAgySessionBinding(input.agySession)
     const existing = cliAdapters.get(input.sessionId)
     if (existing !== undefined && existing.mode === mode) {
       existing.adapter.updateContext({
@@ -240,6 +247,8 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
         variables: input.variables,
         permissionMode: input.permissionMode,
         model: parseAgentModel(input.model),
+        targetWorkspace: input.targetWorkspace,
+        agySession,
       })
       return existing.adapter
     }
@@ -250,6 +259,8 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
     const adapter = new CliAgentAdapter({
       sessionId: input.sessionId,
       cwd: input.cwd,
+      targetWorkspace: input.targetWorkspace,
+      agySession,
       permissionMode: input.permissionMode,
       promptText: input.promptText,
       variables: input.variables,

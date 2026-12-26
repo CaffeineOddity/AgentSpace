@@ -2,11 +2,13 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@ui/components/ui/card'
+import { Checkbox } from '@ui/components/ui/checkbox'
 import { Input } from '@ui/components/ui/input'
 import { Label } from '@ui/components/ui/label'
 import { NativeSelect } from '@ui/components/ui/native-select'
 import { Switch } from '@ui/components/ui/switch'
 import { rpc } from '../api'
+import { pickDirectory } from '../directory'
 
 /** 标签固定列宽、右对齐，输入框和说明落在同一列。 */
 function SettingRow({ label, htmlFor, hint, children, wide = false }: {
@@ -25,11 +27,25 @@ function SettingRow({ label, htmlFor, hint, children, wide = false }: {
   )
 }
 
+type AgySessionBinding = {
+  project?: string
+  conversation_id?: string
+  continue_latest?: boolean
+}
+
+type AgyProjectRow = {
+  path: string
+  project: string
+  conversationId: string
+  continueLatest: boolean
+}
+
 type Settings = {
   pending_questionnaire_max_days?: number
   patrol_interval_minutes?: number
   use_hub_experts?: boolean
   run_agent?: 'dsh' | 'agy' | 'grok'
+  agy_project_sessions?: Record<string, AgySessionBinding>
   default_agent_id?: string
   configDir?: string
   providers?: { id: string; label?: string }[]
@@ -44,6 +60,7 @@ export function SettingsPage() {
   const [patrol, setPatrol] = useState('3')
   const [hub, setHub] = useState(true)
   const [runAgent, setRunAgent] = useState<'dsh' | 'agy' | 'grok'>('dsh')
+  const [agyRows, setAgyRows] = useState<AgyProjectRow[]>([])
   const [defaultAgentId, setDefaultAgentId] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -61,6 +78,15 @@ export function SettingsPage() {
     setPatrol(String(r.value.patrol_interval_minutes ?? 3))
     setHub(r.value.use_hub_experts !== false)
     setRunAgent(r.value.run_agent === 'agy' || r.value.run_agent === 'grok' ? r.value.run_agent : 'dsh')
+    const rawMap = r.value.agy_project_sessions ?? {}
+    setAgyRows(
+      Object.entries(rawMap).map(([path, b]) => ({
+        path,
+        project: b.project ?? '',
+        conversationId: b.conversation_id ?? '',
+        continueLatest: b.continue_latest === true,
+      })),
+    )
     setDefaultAgentId(r.value.default_agent_id ?? '')
     if (la.ok && la.value) {
       setAgents(Array.isArray(la.value) ? la.value : la.value.agents || [])
@@ -69,13 +95,46 @@ export function SettingsPage() {
 
   useEffect(() => { void load() }, [])
 
+  function updateAgyRow(index: number, patch: Partial<AgyProjectRow>) {
+    setAgyRows((rows) => rows.map((row, idx) => (idx === index ? { ...row, ...patch } : row)))
+  }
+
+  function addAgyRow() {
+    setAgyRows((rows) => [...rows, { path: '', project: '', conversationId: '', continueLatest: false }])
+  }
+
+  function removeAgyRow(index: number) {
+    setAgyRows((rows) => rows.filter((_, idx) => idx !== index))
+  }
+
   async function save() {
+    const agyProjectSessions: Record<string, AgySessionBinding> = {}
+    for (const row of agyRows) {
+      const p = row.path.trim()
+      const project = row.project.trim()
+      const conv = row.conversationId.trim()
+      if (!p && !project && !conv) continue
+      if (!p) {
+        toast.error('agy 项目会话映射中存在未填写的项目目录')
+        return
+      }
+      if (!project && !conv && !row.continueLatest) {
+        toast.error(`项目 ${p} 至少需要填写 agy 项目名、已有会话 ID 或勾选续接最近会话`)
+        return
+      }
+      agyProjectSessions[p] = {
+        ...(project ? { project } : {}),
+        ...(conv ? { conversation_id: conv } : {}),
+        continue_latest: row.continueLatest,
+      }
+    }
     setSaving(true)
     const r = await rpc('saveSettings', {
       pending_questionnaire_max_days: days.trim(),
       patrol_interval_minutes: patrol.trim(),
       use_hub_experts: hub,
       run_agent: runAgent,
+      agy_project_sessions: agyProjectSessions,
       default_agent_id: defaultAgentId,
     })
     setSaving(false)
@@ -125,7 +184,7 @@ export function SettingsPage() {
           <CardTitle>运行引擎（run-agent）</CardTitle>
           <CardDescription>控制未单独覆写的智能体默认走哪个执行后端；也可在「Agents」页按岗位分别覆写。</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="grid gap-4">
           <SettingRow label="默认运行引擎" htmlFor="st-run-agent" hint="默认 dsh（支持完整协作看板工具）；agy / grok 走本机已登录 CLI 的 headless 模式。">
             <NativeSelect
               id="st-run-agent"
@@ -137,6 +196,62 @@ export function SettingsPage() {
               <option value="grok">Grok CLI（grok cli）</option>
             </NativeSelect>
           </SettingRow>
+          <div className="grid gap-3 rounded-lg border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium">Antigravity（agy）项目会话覆盖（可选）</p>
+                <p className="text-xs text-muted-foreground">默认无需填写：<code>agy</code> 会自动按目标项目目录识别并在该项目下新开独立会话续接。仅在需指定多目录 <code>--project</code>、固定 <code>conversation_id</code>（如 <code>/fork</code> 会话）或显式开启 <code>--continue</code> 时配置。</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={addAgyRow}>添加项目覆盖</Button>
+            </div>
+            {agyRows.length === 0 ? (
+              <p className="text-xs text-muted-foreground">当前使用零配置自动模式：按项目目录自动识别并维护各自独立的 agy 会话。</p>
+            ) : (
+              <div className="grid gap-2">
+                {agyRows.map((row, idx) => (
+                  <div key={idx} className="grid gap-2 rounded-md bg-muted/40 p-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        className="min-w-[14rem] flex-1 font-mono text-xs"
+                        value={row.path}
+                        onChange={(e) => updateAgyRow(idx, { path: e.target.value })}
+                        placeholder="项目绝对路径，如 /Users/me/projects/app-a"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void pickDirectory({ title: '选择项目目录', startPath: row.path, onPick: (p) => updateAgyRow(idx, { path: p }) })}
+                      >
+                        选目录
+                      </Button>
+                      <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => removeAgyRow(idx)}>
+                        移除
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        className="min-w-[10rem] flex-1 font-mono text-xs"
+                        value={row.project}
+                        onChange={(e) => updateAgyRow(idx, { project: e.target.value })}
+                        placeholder="agy --project 名称或 ID（可选）"
+                      />
+                      <Input
+                        className="min-w-[12rem] flex-1 font-mono text-xs"
+                        value={row.conversationId}
+                        onChange={(e) => updateAgyRow(idx, { conversationId: e.target.value })}
+                        placeholder="已有 conversation_id（可选，填则优先直连）"
+                      />
+                      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Checkbox checked={row.continueLatest} onCheckedChange={(v) => updateAgyRow(idx, { continueLatest: v === true })} />
+                        首次 --continue 续接最近会话
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </CardContent>
       </Card>
       <Card>

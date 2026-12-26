@@ -12,6 +12,7 @@ import {
   loadConfig,
   loadSkillsMap,
   parseAgentModel,
+  parseAgySessionBinding,
   parseConcurrency,
   parsePermissionMode,
   parseRunAgent,
@@ -20,6 +21,7 @@ import {
   type AgentBotFileConfig,
   type AgentConfig,
   type AgentModelConfig,
+  type AgyProjectSessionBinding,
   type Concurrency,
   type PermissionMode,
   type PromptPlacement,
@@ -56,6 +58,7 @@ export interface AgentWrite {
   needs_target_workspace: boolean
   model?: AgentModelConfig
   run_agent?: RunAgentMode
+  agy_session?: AgyProjectSessionBinding
 }
 
 /** 当前 agents 拷贝。 */
@@ -124,6 +127,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
   const existing = cfg.agents.find((a) => a.id === id)
   const model = parseAgentModel(input.model)
   const runAgent = parseRunAgent(input.run_agent)
+  const agySession = parseAgySessionBinding(input.agy_session)
   const agent: AgentConfig = {
     id,
     name,
@@ -142,6 +146,7 @@ export function saveAgent(input: AgentWrite): SaveAgentResult {
     needs_target_workspace: input.needs_target_workspace === true,
     ...(model !== undefined ? { model } : {}),
     ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
+    ...(agySession !== undefined ? { agy_session: agySession } : {}),
     sessions: existing === undefined ? {} : { ...existing.sessions },
   }
   const agents = creating
@@ -365,6 +370,7 @@ function copyAgent(agent: AgentConfig): AgentConfig {
   return {
     ...agent,
     ...(agent.model !== undefined ? { model: { ...agent.model } } : {}),
+    ...(agent.agy_session !== undefined ? { agy_session: { ...agent.agy_session } } : {}),
     skill_groups: [...agent.skill_groups],
     sessions: { ...agent.sessions },
   }

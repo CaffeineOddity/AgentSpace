@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { loadConfig, resolveRunAgent, type AgentConfig } from '../config.js'
+import { loadConfig, resolveAgyProjectSession, resolveRunAgent, type AgentConfig } from '../config.js'
 import { touchSession } from '../agents.js'
 import type { EnsureAgentInput, AgentLike } from '../runtime.js'
 import { bindSession } from './binding.js'
@@ -221,6 +221,8 @@ export function buildRelay(host: RelayHost): Relay {
         targetWorkspace: input.targetWorkspace,
         taskPath: taskFilePath('running', input.taskId),
       })
+      const cfg = loadConfig()
+      const targetForAgy = (input.targetWorkspace ?? '').trim()
       const ensureInput: EnsureAgentInput = {
         sessionId,
         cwd: input.agent.workspace, // 专家 cwd = 自己的 workspace，永不改目标项目
@@ -236,7 +238,14 @@ export function buildRelay(host: RelayHost): Relay {
         },
         permissionMode: input.permissionMode,
         model: input.agent.model,
-        runAgent: resolveRunAgent(input.agent.run_agent, loadConfig().run_agent),
+        runAgent: resolveRunAgent(input.agent.run_agent, cfg.run_agent),
+        targetWorkspace: targetForAgy !== '' ? targetForAgy : undefined,
+        agySession: resolveAgyProjectSession(
+          targetForAgy,
+          input.agent.workspace,
+          input.agent.agy_session,
+          cfg.agy_project_sessions,
+        ),
       }
       await host.ensureAgent(ensureInput)
       const agent = host.agents()?.get(sessionId) as AgentLike | undefined

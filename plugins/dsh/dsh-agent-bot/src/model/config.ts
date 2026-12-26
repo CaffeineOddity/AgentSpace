@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
 /** 待决问卷最长等待默认值（天）。 */
@@ -119,6 +119,16 @@ export interface AgentModelConfig {
   model: string
 }
 
+/** Antigravity CLI（`agy`）项目会话可选覆盖绑定（见 docs/specs/19-run-agent-backends.md）。 */
+export interface AgyProjectSessionBinding {
+  /** Antigravity CLI `--project` 参数（项目名或项目 ID）。 */
+  project?: string
+  /** 显式指定的已有 Antigravity conversation ID。 */
+  conversation_id?: string
+  /** 未指定 conversation_id 且尚未记录外部会话时，是否传 `--continue` 续接最近会话（缺省 false，默认新开独立会话）。 */
+  continue_latest?: boolean
+}
+
 /** 一个智能体。 */
 export interface AgentConfig {
   id: string
@@ -143,6 +153,8 @@ export interface AgentConfig {
   model?: AgentModelConfig
   /** 可选单 Agent 运行引擎覆盖（dsh | agy | grok）；省略则继承全局 run_agent（默认 dsh）。 */
   run_agent?: RunAgentMode
+  /** 可选单 Agent 固定绑定的 Antigravity 项目/已有会话。 */
+  agy_session?: AgyProjectSessionBinding
   sessions: Record<string, SessionSlot>
 }
 
@@ -161,6 +173,8 @@ export interface AgentBotFileConfig {
   use_hub_experts: boolean
   /** 全局默认运行引擎（dsh | agy | grok）；缺省视为 dsh，不写盘兼容旧配置。 */
   run_agent?: RunAgentMode
+  /** 全局 Antigravity（`agy`）项目目录 → 已有会话绑定映射；空时不写盘兼容旧配置。 */
+  agy_project_sessions?: Record<string, AgyProjectSessionBinding>
   /** 默认团队大脑 agent id（如内置 ceo）。缺省不写盘。 */
   default_agent_id?: string
   /** 是否已完成首次内置 CEO 引导（防止用户主动删除后被强行重建）。 */
@@ -289,6 +303,7 @@ export function loadConfig(): AgentBotFileConfig {
     patrol_interval_minutes: core.patrol_interval_minutes,
     use_hub_experts: core.use_hub_experts,
     run_agent: core.run_agent,
+    agy_project_sessions: core.agy_project_sessions,
     default_agent_id: core.default_agent_id,
     builtin_ceo_bootstrapped: core.builtin_ceo_bootstrapped,
     skill_groups: existsSync(groupsPath) ? readJsonFile(groupsPath) : core.skill_groups,
@@ -311,6 +326,9 @@ export function saveConfig(data: AgentBotFileConfig): void {
     patrol_interval_minutes: normalized.patrol_interval_minutes,
     use_hub_experts: normalized.use_hub_experts,
     ...(normalized.run_agent !== undefined ? { run_agent: normalized.run_agent } : {}),
+    ...(normalized.agy_project_sessions !== undefined
+      ? { agy_project_sessions: normalized.agy_project_sessions }
+      : {}),
     ...(normalized.default_agent_id !== undefined ? { default_agent_id: normalized.default_agent_id } : {}),
     ...(normalized.builtin_ceo_bootstrapped === true ? { builtin_ceo_bootstrapped: true } : {}),
   })
@@ -397,6 +415,7 @@ export function normalize(raw: unknown): AgentBotFileConfig {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return d
   const o = raw as Record<string, unknown>
   const runAgent = parseRunAgent(o.run_agent)
+  const agyProjectSessions = normalizeAgyProjectSessions(o.agy_project_sessions)
   const defaultAgentId = typeof o.default_agent_id === 'string' && o.default_agent_id.trim() !== ''
     ? o.default_agent_id.trim()
     : undefined
@@ -412,6 +431,7 @@ export function normalize(raw: unknown): AgentBotFileConfig {
     patrol_interval_minutes: parsePatrolIntervalMinutes(o.patrol_interval_minutes) ?? d.patrol_interval_minutes,
     use_hub_experts: parseUseHubExperts(o.use_hub_experts),
     ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
+    ...(agyProjectSessions !== undefined ? { agy_project_sessions: agyProjectSessions } : {}),
     ...(defaultAgentId !== undefined ? { default_agent_id: defaultAgentId } : {}),
     ...(bootstrapped ? { builtin_ceo_bootstrapped: true } : {}),
   }
@@ -459,6 +479,7 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
     if (id === '') continue
     const model = parseAgentModel(o.model)
     const runAgent = parseRunAgent(o.run_agent)
+    const agySession = parseAgySessionBinding(o.agy_session)
     out.push({
       id,
       name: typeof o.name === 'string' ? o.name : '',
@@ -477,6 +498,7 @@ function normalizeAgents(raw: unknown): AgentConfig[] {
       needs_target_workspace: o.needs_target_workspace === true,
       ...(model !== undefined ? { model } : {}),
       ...(runAgent !== undefined ? { run_agent: runAgent } : {}),
+      ...(agySession !== undefined ? { agy_session: agySession } : {}),
       sessions: normalizeSessions(o.sessions),
     })
   }
@@ -494,6 +516,93 @@ export function parseRunAgent(raw: unknown): RunAgentMode | undefined {
 /** 计算生效的运行引擎：单 Agent 覆盖 → 全局配置 → 默认 dsh。 */
 export function resolveRunAgent(agentRunAgent?: RunAgentMode, globalRunAgent?: RunAgentMode): RunAgentMode {
   return agentRunAgent ?? globalRunAgent ?? DEFAULT_RUN_AGENT
+}
+
+/** 归一化项目目录键（展开 `~` 并解析为规范绝对路径，空串返回空串）。 */
+export function normalizeProjectPathKey(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  return resolve(expandHomePath(trimmed))
+}
+
+/** 解析单条 Antigravity 项目会话绑定；全空或无效返回 undefined。 */
+export function parseAgySessionBinding(raw: unknown): AgyProjectSessionBinding | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const o = raw as Record<string, unknown>
+  const project = typeof o.project === 'string' ? o.project.trim() : ''
+  const conversationId = typeof o.conversation_id === 'string' ? o.conversation_id.trim() : ''
+  const continueLatest = typeof o.continue_latest === 'boolean' ? o.continue_latest : undefined
+  if (project === '' && conversationId === '' && continueLatest !== true) return undefined
+  const out: AgyProjectSessionBinding = {}
+  if (project !== '') out.project = project
+  if (conversationId !== '') out.conversation_id = conversationId
+  if (continueLatest !== undefined) out.continue_latest = continueLatest
+  return out
+}
+
+/** 规范化全局 agy 项目会话映射表；为空时返回 undefined（不污染旧 config.json）。 */
+export function normalizeAgyProjectSessions(
+  raw: unknown,
+): Record<string, AgyProjectSessionBinding> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const out: Record<string, AgyProjectSessionBinding> = {}
+  for (const [rawKey, val] of Object.entries(raw as Record<string, unknown>)) {
+    const key = normalizeProjectPathKey(rawKey)
+    if (key === '') continue
+    const binding = parseAgySessionBinding(val)
+    if (binding === undefined) continue
+    out[key] = binding
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** 按项目目录查找全局 agy 绑定：先精确匹配，未命中时取最长祖先目录前缀。 */
+export function matchAgyProjectSession(
+  projectDir: string,
+  bindings: Record<string, AgyProjectSessionBinding> | undefined,
+): AgyProjectSessionBinding | undefined {
+  if (bindings === undefined) return undefined
+  const normalized = normalizeProjectPathKey(projectDir)
+  if (normalized === '') return undefined
+  let bestKey = ''
+  let bestBinding: AgyProjectSessionBinding | undefined
+  for (const [rawKey, binding] of Object.entries(bindings)) {
+    const key = normalizeProjectPathKey(rawKey)
+    if (key === '') continue
+    if (normalized === key) return { ...binding }
+    const prefix = key === '/' ? '/' : `${key}/`
+    if (normalized.startsWith(prefix) && key.length > bestKey.length) {
+      bestKey = key
+      bestBinding = binding
+    }
+  }
+  return bestBinding !== undefined ? { ...bestBinding } : undefined
+}
+
+/**
+ * 解析本次调用生效的 Antigravity 项目会话绑定。
+ * - 有显式目标项目（targetWorkspace）：先按 targetWorkspace 查全局映射，命中即返回；
+ * - 未命中或无显式目标项目：以单 Agent 绑定优先，缺省字段回退匹配 agentWorkspace 的全局映射。
+ */
+export function resolveAgyProjectSession(
+  targetWorkspace: string,
+  agentWorkspace: string,
+  agentBinding: AgyProjectSessionBinding | undefined,
+  globalBindings: Record<string, AgyProjectSessionBinding> | undefined,
+): AgyProjectSessionBinding | undefined {
+  const trimmedTarget = targetWorkspace.trim()
+  if (trimmedTarget !== '') {
+    const fromTarget = matchAgyProjectSession(trimmedTarget, globalBindings)
+    if (fromTarget !== undefined) return fromTarget
+  }
+  const fromWorkspace = matchAgyProjectSession(agentWorkspace, globalBindings)
+  if (agentBinding === undefined && fromWorkspace === undefined) return undefined
+  if (agentBinding === undefined) return fromWorkspace
+  if (fromWorkspace === undefined) return { ...agentBinding }
+  return {
+    ...fromWorkspace,
+    ...agentBinding,
+  }
 }
 
 /** 合法权限保留；缺字段或非法回退完全访问。 */

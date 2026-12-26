@@ -14,6 +14,11 @@ import { pickDirectory } from '../directory'
 
 type AgentModel = { provider: string; model: string }
 type RunAgentMode = 'dsh' | 'agy' | 'grok'
+type AgySessionBinding = {
+  project?: string
+  conversation_id?: string
+  continue_latest?: boolean
+}
 type Agent = {
   id: string
   name: string
@@ -32,6 +37,7 @@ type Agent = {
   needs_target_workspace?: boolean
   model?: AgentModel
   run_agent?: RunAgentMode
+  agy_session?: AgySessionBinding
 }
 type ModelCatalog = {
   defaultModel: AgentModel | null
@@ -83,6 +89,7 @@ const empty = {
   name: '', slug: '', description: '', workspace: '', prompt: '', placement: 'system', groups: [] as string[],
   append: true, reuse: true, bySender: false, timeout: '30', permission: 'danger-full-access',
   concurrency: 'serial', needsTarget: false, modelKey: '', runAgent: '',
+  agyProject: '', agyConversationId: '', agyContinueLatest: false,
 }
 
 function encodeModelKey(model?: AgentModel | null): string {
@@ -149,6 +156,9 @@ export function AgentsPage() {
       needsTarget: !!agent.needs_target_workspace,
       modelKey: encodeModelKey(agent.model),
       runAgent: agent.run_agent || '',
+      agyProject: agent.agy_session?.project || '',
+      agyConversationId: agent.agy_session?.conversation_id || '',
+      agyContinueLatest: agent.agy_session?.continue_latest === true,
     } : empty)
     const opts = workspaceTargets(apply)
     setToolKey(opts[0] ? opts[0].tool + '\t' + opts[0].slot : '')
@@ -158,6 +168,16 @@ export function AgentsPage() {
   async function save() {
     if (!form.name.trim()) { toast.error('名称必填'); return }
     if (!form.workspace.trim()) { toast.error('workspace 必填，请选择目录'); return }
+    const agyProject = form.agyProject.trim()
+    const agyConversationId = form.agyConversationId.trim()
+    const agySession: AgySessionBinding | undefined =
+      agyProject || agyConversationId || form.agyContinueLatest
+        ? {
+            ...(agyProject ? { project: agyProject } : {}),
+            ...(agyConversationId ? { conversation_id: agyConversationId } : {}),
+            continue_latest: form.agyContinueLatest,
+          }
+        : undefined
     const r = await rpc<{ droppedSkillGroupIds?: string[] }>('saveAgent', {
       id: editId, name: form.name.trim(), slug: form.slug.trim(), description: form.description,
       workspace: form.workspace.trim(), prompt: form.prompt, prompt_placement: form.placement,
@@ -167,6 +187,7 @@ export function AgentsPage() {
       needs_target_workspace: form.needsTarget,
       model: decodeModelKey(form.modelKey),
       run_agent: form.runAgent || undefined,
+      agy_session: agySession,
     })
     if (!r.ok) { toast.error(r.error || '保存失败'); return }
     const dropped = r.value?.droppedSkillGroupIds || []
@@ -211,6 +232,11 @@ export function AgentsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <b>{a.name}</b>
                 {a.run_agent ? <Badge variant="secondary" className="font-mono text-xs">run: {RUN_AGENT_LABEL[a.run_agent] || a.run_agent}</Badge> : null}
+                {a.agy_session ? (
+                  <Badge variant="outline" className="font-mono text-xs">
+                    agy: {a.agy_session.conversation_id ? `conv:${a.agy_session.conversation_id.slice(0, 8)}` : (a.agy_session.project || 'continue')}
+                  </Badge>
+                ) : null}
                 {a.model ? <Badge variant="outline" className="font-mono text-xs">{a.model.provider}/{a.model.model}</Badge> : null}
               </div>
               {a.description ? <p className="text-sm text-muted-foreground">{a.description}</p> : null}
@@ -260,6 +286,21 @@ export function AgentsPage() {
                 <option value="grok">Grok CLI (grok cli)</option>
               </NativeSelect>
             </Field>
+            {form.runAgent === '' || form.runAgent === 'agy' ? (
+              <div className="grid gap-2.5 rounded-lg border p-3">
+                <p className="text-xs font-medium text-muted-foreground">Antigravity（agy）项目会话覆盖（可选，默认按项目目录自动识别新开）</p>
+                <Field label="agy 项目" htmlFor="a-agy-project" hint="传给 agy --project 的项目名或 ID；通常留空即可由目录自动识别。">
+                  <Input id="a-agy-project" className="font-mono text-xs" value={form.agyProject} onChange={(e) => set('agyProject', e.target.value)} placeholder="例如 AgentSpace 或项目 ID" />
+                </Field>
+                <Field label="agy 会话 ID" htmlFor="a-agy-conv" hint="已有 conversation_id；填后直接 --conversation 续接，优先级最高。">
+                  <Input id="a-agy-conv" className="font-mono text-xs" value={form.agyConversationId} onChange={(e) => set('agyConversationId', e.target.value)} placeholder="例如 11a21e91-..." />
+                </Field>
+                <label className="flex min-h-8 items-center gap-2 text-sm">
+                  <Checkbox checked={form.agyContinueLatest} onCheckedChange={(v) => set('agyContinueLatest', v === true)} />
+                  无指定会话 ID 时，首轮传 --continue 续接该项目/目录最近一条已有会话
+                </label>
+              </div>
+            ) : null}
             <Field label="专属模型" hint="留空跟随 DSH 全局默认模型；切换后对新建或重建会话生效。">
               <NativeSelect value={form.modelKey} onChange={(e) => set('modelKey', e.target.value)}>
                 <option value="">

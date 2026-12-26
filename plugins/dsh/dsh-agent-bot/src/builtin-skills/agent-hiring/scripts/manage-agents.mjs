@@ -187,6 +187,35 @@ function parseRunAgentFlag(raw) {
   return trimmed
 }
 
+function parseAgySessionPatch(flags, base) {
+  const hasProject = flags['agy-project'] !== undefined
+  const hasConv = flags['agy-conversation'] !== undefined
+  const hasContinue = flags['agy-continue'] !== undefined
+  if (!hasProject && !hasConv && !hasContinue) return undefined
+
+  const next = base ? { ...base } : {}
+  if (hasProject) {
+    const v = typeof flags['agy-project'] === 'string' ? flags['agy-project'].trim() : ''
+    if (v === '' || v === 'default' || v === 'none') delete next.project
+    else next.project = v
+  }
+  if (hasConv) {
+    const v = typeof flags['agy-conversation'] === 'string' ? flags['agy-conversation'].trim() : ''
+    if (v === '' || v === 'default' || v === 'none') delete next.conversation_id
+    else next.conversation_id = v
+  }
+  if (hasContinue) {
+    const raw = flags['agy-continue']
+    if (raw === true || raw === 'true') next.continue_latest = true
+    else if (raw === false || raw === 'false') next.continue_latest = false
+    else fail(`--agy-continue 无效: "${String(raw)}"（仅支持 true | false）`)
+  }
+  if (!next.project && !next.conversation_id && next.continue_latest !== true) {
+    return null
+  }
+  return next
+}
+
 function cmdList(dir) {
   const { core, agents, skillGroups, skillsMap } = loadState(dir)
   const limit = maxAgentsLimit()
@@ -223,6 +252,7 @@ function cmdList(dir) {
       concurrency: a.concurrency || 'serial',
       model: a.model ? `${a.model.provider}/${a.model.model}` : null,
       runAgent: a.run_agent || null,
+      agySession: a.agy_session || null,
       lastActiveAt: lastActiveAt(a),
     })),
   })
@@ -365,6 +395,7 @@ function cmdHire(dir, flags) {
 
   const parsedModel = parseModelFlag(flags.model)
   const parsedRunAgent = parseRunAgentFlag(flags['run-agent'])
+  const parsedAgySession = parseAgySessionPatch(flags, undefined)
 
   const agent = {
     id,
@@ -384,6 +415,7 @@ function cmdHire(dir, flags) {
     needs_target_workspace: Boolean(flags['needs-target-workspace']),
     ...(parsedModel ? { model: parsedModel } : {}),
     ...(parsedRunAgent ? { run_agent: parsedRunAgent } : {}),
+    ...(parsedAgySession ? { agy_session: parsedAgySession } : {}),
     sessions: {},
   }
 
@@ -406,6 +438,7 @@ function cmdHire(dir, flags) {
       needsTargetWorkspace: agent.needs_target_workspace,
       ...(agent.model ? { model: agent.model } : {}),
       ...(agent.run_agent ? { runAgent: agent.run_agent } : {}),
+      ...(agent.agy_session ? { agySession: agent.agy_session } : {}),
     },
     roleSkillGroup: skillResolution.roleSkillGroup,
     linkedSkills,
@@ -446,6 +479,9 @@ function cmdUpdate(dir, flags) {
   const parsedRunAgent = parseRunAgentFlag(flags['run-agent'])
   if (parsedRunAgent === null) delete current.run_agent
   else if (parsedRunAgent) current.run_agent = parsedRunAgent
+  const parsedAgySession = parseAgySessionPatch(flags, current.agy_session)
+  if (parsedAgySession === null) delete current.agy_session
+  else if (parsedAgySession) current.agy_session = parsedAgySession
 
   let promptText = typeof flags.prompt === 'string' ? flags.prompt.trim() : ''
   if (!promptText && typeof flags['prompt-file'] === 'string' && flags['prompt-file'].trim() !== '') {
@@ -506,6 +542,7 @@ function cmdUpdate(dir, flags) {
       skillGroups: current.skill_groups,
       ...(current.model ? { model: current.model } : {}),
       ...(current.run_agent ? { runAgent: current.run_agent } : {}),
+      ...(current.agy_session ? { agySession: current.agy_session } : {}),
     },
     roleSkillGroup,
     linkedSkills,

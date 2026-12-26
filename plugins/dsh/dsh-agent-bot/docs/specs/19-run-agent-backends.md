@@ -24,11 +24,18 @@
 - 可执行文件查找顺序：`env:AGENT_BOT_AGY_BIN` → `~/.local/bin/agy` → `PATH` 中的 `agy`。
 - 命令构造：
   - `agy --print <prompt> --output-format json`
-  - 工作目录：`spawn(..., { cwd })`
-  - 会话续接：若已有 `externalId`，追加 `--conversation <externalId>`
+  - 工作目录与项目自动识别（零配置）：
+    - 默认 `spawn(..., { cwd: agent.workspace })`；当本次调用带入已存在的 `targetWorkspace`（如 `/agent_<slug>`、`agent_ask`、`dispatch_expert` 自动传递的调用方项目目录）且与 `agent.workspace` 不同时，**无需任何手动配置**，子进程 `cwd` 自动切至 `targetWorkspace`，并通过 `--add-dir <agent.workspace>` 保留技能仓目录可读，`agy` 会按 `cwd` 自动归属对应项目。
+    - 外部会话缓存键：切换至目标项目目录时，按 `{sessionId}::{规范化目标目录}` 在 `cli-sessions.json` 分项目独立存储 `externalId`，确保不同项目自动维护各自独立的 `agy` 会话且互不串台。
+  - 可选高级覆盖（`agy_project_sessions` / `agy_session`，不填即可用）：
+    1. **全局项目目录映射**：`config.json` 可选字段 `agy_project_sessions: Record<string, AgyProjectSessionBinding>`，键为项目绝对路径（支持 `~` 展开并去尾斜杠），条目为 `{ project?, conversation_id?, continue_latest? }`。匹配顺序：以目标项目目录（`targetWorkspace || agent.workspace`）先精确匹配，未命中则按最长祖先路径前缀匹配。
+    2. **单 Agent 固定绑定**：`agents.json` 可选字段 `AgentConfig.agy_session?: AgyProjectSessionBinding`。当调用带 `targetWorkspace` 时，先按 `targetWorkspace` 查全局项目映射，未命中再回退单 Agent `agy_session`；未带 `targetWorkspace` 时，优先单 Agent `agy_session`，再按字段回退匹配 `agent.workspace` 的全局项目映射。
+    3. **参数生成优先级**：
+       - **精确会话优先**：若覆盖配置了 `conversation_id`，或 `cli-sessions.json` 已记录当前项目槽的 `externalId`（显式配置优先于历史缓存，方便换绑），追加 `--conversation <id>`，**不再**传 `--continue` 或 `--project`（`agy` 自动继承该会话所属项目）。
+       - **首轮默认新开独立会话**：尚无 `externalId` 时，若配置了 `project` 则追加 `--project <project>`；**默认不传 `--continue`**（避免与用户终端正在交互的同一会话冲突），仅当显式配置 `continue_latest: true` 时才追加 `--continue` 续接该项目/目录最近一条已有会话。首轮完成后将 JSON 返回的 `conversation_id` 写入 `cli-sessions.json`，次轮起自动切为 `--conversation <id>` 精准续接。
   - 权限映射：`danger-full-access` → `--dangerously-skip-permissions`；`workspace-write` → `--mode accept-edits`；`read-only` → `--mode plan`
   - 模型覆盖：若该 Agent 配置了 `model.model`，追加 `--model <model>`
-  - 系统提示词：首轮尚无 `externalId` 且存在非空已渲染 `promptText` 时，以清晰分隔块前置注入首轮 prompt（续接轮不重复注入）。
+  - 系统提示词：仅在**新建会话**（无 `externalId` 且未传 `--continue`）且存在非空已渲染 `promptText` 时，以清晰分隔块前置注入首轮 prompt；续接已有会话时不重复注入。
 - 输出解析：解析 JSON 中的 `response` / `result` / `text` 与 `conversation_id` / `conversationId` / `session_id`；非 JSON 时降级为原始标准输出文本。
 
 ### `grok`（xAI Grok CLI）
@@ -50,6 +57,7 @@
 ## 验收标准
 
 1. `parseRunAgent` / `resolveRunAgent` 正确校验与级联回退（单 Agent 优先 → 全局默认 → `'dsh'`）。
-2. `AgyCliStrategy` 与 `GrokCliStrategy` 分别生成符合真实 CLI 规范的参数与解析 JSON 响应（含多行日志前置 JSON 与纯文本降级）。
-3. `CliAgentAdapter` 接入 `createAgentRuntime` 与 `createAgentBotService` 后，可完成首轮创建 + 二轮续接（带上 `externalId`）、失败恢复与 `disposeAll()` 清理。
-4. 管理台 `/agent-bot/settings`（全局运行引擎）、`/agent-bot/agents`（单 Agent 运行引擎覆盖 + 卡片徽标）及 `manage-agents.mjs`（`--run-agent dsh|agy|grok|default`）全部可用且构建打包通过。
+2. `parseAgySessionBinding` / `resolveAgyProjectSession` 正确完成路径归一化、精确与最长祖先前缀匹配，以及全局映射与单 Agent 绑定的级联解析。
+3. `AgyCliStrategy` 与 `GrokCliStrategy` 分别生成符合真实 CLI 规范的参数（含 `agy` 的 `--project`、`--continue`、`--conversation`、`--add-dir` 与首轮提示词规则）与解析 JSON 响应（含多行日志前置 JSON 与纯文本降级）。
+4. `CliAgentAdapter` 接入 `createAgentRuntime` 与 `createAgentBotService` 后，可完成首轮创建或按项目续接已有会话（显式 `conversation_id` 或 `--project ... --continue` → 自动记忆 `externalId` → 次轮 `--conversation`）、失败恢复与 `disposeAll()` 清理。
+5. 管理台 `/agent-bot/settings`（全局运行引擎 + `agy` 项目会话映射）、`/agent-bot/agents`（单 Agent 运行引擎覆盖、固定 `agy` 项目/会话绑定与卡片徽标）及 `manage-agents.mjs`（`--run-agent`、`--agy-project`、`--agy-conversation`、`--agy-continue`）全部可用且构建打包通过。

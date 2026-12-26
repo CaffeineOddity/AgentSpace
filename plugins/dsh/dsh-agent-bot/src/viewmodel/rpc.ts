@@ -20,13 +20,16 @@ import {
   DEFAULT_RUN_AGENT,
   loadConfig,
   loadSkillsMap,
+  normalizeProjectPathKey,
   parseAgentModel,
+  parseAgySessionBinding,
   parsePatrolIntervalMinutes,
   parsePendingQuestionnaireMaxDays,
   parsePermissionMode,
   parsePromptPlacement,
   parseRunAgent,
   saveConfig,
+  type AgyProjectSessionBinding,
   type PromptConfig,
   type SkillGroupConfig,
 } from '../model/config.js'
@@ -194,7 +197,30 @@ function parseAgentWrite(payload: Record<string, unknown>): AgentWrite {
     needs_target_workspace: asBool(payload.needs_target_workspace, false),
     model: parseAgentModel(payload.model),
     run_agent: parseRunAgent(payload.run_agent),
+    agy_session: parseAgySessionBinding(payload.agy_session),
   }
+}
+
+/** 校验并规范化 saveSettings 传入的 agy_project_sessions。 */
+function parseSettingsAgyProjectSessions(
+  raw: unknown,
+): Record<string, AgyProjectSessionBinding> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('bad-request: agy_project_sessions 须为对象')
+  }
+  const out: Record<string, AgyProjectSessionBinding> = {}
+  for (const [rawKey, val] of Object.entries(raw as Record<string, unknown>)) {
+    const key = normalizeProjectPathKey(rawKey)
+    if (key === '') throw new Error('bad-request: agy_project_sessions 存在空项目路径')
+    const binding = parseAgySessionBinding(val)
+    if (binding === undefined) {
+      throw new Error(
+        `bad-request: agy_project_sessions["${rawKey}"] 至少须指定 project、conversation_id 或 continue_latest=true`,
+      )
+    }
+    out[key] = binding
+  }
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /**
@@ -360,6 +386,7 @@ export async function handleRpc(
             patrol_interval_minutes: cfg.patrol_interval_minutes,
             use_hub_experts: cfg.use_hub_experts,
             run_agent: cfg.run_agent ?? DEFAULT_RUN_AGENT,
+            agy_project_sessions: cfg.agy_project_sessions ?? {},
             default_agent_id: cfg.default_agent_id ?? '',
             configDir: configDirPath(),
             providers: host.listProviders(),
@@ -396,6 +423,10 @@ export async function handleRpc(
             runAgent = parsed
           }
         }
+        let agyProjectSessions = cfg.agy_project_sessions
+        if (p.agy_project_sessions !== undefined) {
+          agyProjectSessions = parseSettingsAgyProjectSessions(p.agy_project_sessions)
+        }
         let defaultAgentId = cfg.default_agent_id
         if (p.default_agent_id !== undefined) {
           const nextDefault = asString(p.default_agent_id).trim()
@@ -413,6 +444,7 @@ export async function handleRpc(
           patrol_interval_minutes: patrolMinutes,
           use_hub_experts: hub,
           run_agent: runAgent,
+          agy_project_sessions: agyProjectSessions,
           default_agent_id: defaultAgentId,
         })
         return {
@@ -422,6 +454,7 @@ export async function handleRpc(
             pending_questionnaire_max_days: days,
             patrol_interval_minutes: patrolMinutes,
             run_agent: runAgent ?? DEFAULT_RUN_AGENT,
+            agy_project_sessions: agyProjectSessions ?? {},
             default_agent_id: defaultAgentId ?? '',
           },
         }
