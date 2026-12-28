@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   configDirPath,
   normalizeProjectPathKey,
@@ -360,8 +360,47 @@ function extractFollowupText(input: unknown): string {
   return parts.join('\n')
 }
 
+interface ActiveAgyTurnRecord {
+  sessionId: string
+  agentName: string
+  cwd: string
+  projectName: string
+  conversationId?: string
+  startedAt: number
+  pid: number
+}
+
+/** 原子读写 {configDir}/agy-active.json，供 dsh-agy 管理台展示正在执行的 agy 回合。 */
+function mutateActiveAgyTurns(
+  updater: (current: Record<string, ActiveAgyTurnRecord>) => Record<string, ActiveAgyTurnRecord>,
+): void {
+  try {
+    const dir = configDirPath()
+    const file = join(dir, 'agy-active.json')
+    let current: Record<string, ActiveAgyTurnRecord> = {}
+    if (existsSync(file)) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+          current = parsed as Record<string, ActiveAgyTurnRecord>
+        }
+      } catch {
+        current = {}
+      }
+    }
+    const next = updater(current)
+    mkdirSync(dir, { recursive: true })
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
+    renameSync(tmp, file)
+  } catch {
+    // 活跃态观测文件写入失败不影响主对话执行
+  }
+}
+
 export interface CliAgentAdapterOptions {
   sessionId: string
+  agentName?: string
   cwd: string
   /** 可选目标项目目录；命中 agy 项目绑定时优先切至此目录并把 cwd 挂为 --add-dir。 */
   targetWorkspace?: string
@@ -489,6 +528,18 @@ export class CliAgentAdapter implements AgentLike {
           agyContinueLatest,
           addDirs,
         })
+        if (isAgy) {
+          const activeEntry: ActiveAgyTurnRecord = {
+            sessionId: this.opts.sessionId,
+            agentName: this.opts.agentName?.trim() || 'agent-bot',
+            cwd: execCwd,
+            projectName: agyProject?.trim() || basename(execCwd) || execCwd,
+            ...(effectiveExternalId ? { conversationId: effectiveExternalId } : {}),
+            startedAt: Date.now(),
+            pid: process.pid,
+          }
+          mutateActiveAgyTurns((cur) => ({ ...cur, [this.opts.sessionId]: activeEntry }))
+        }
         const res = await this.opts.executor.execute({
           bin,
           args,
@@ -514,6 +565,13 @@ export class CliAgentAdapter implements AgentLike {
           })
         }
       } finally {
+        if (this.opts.strategy.mode === 'agy') {
+          mutateActiveAgyTurns((cur) => {
+            const copy = { ...cur }
+            delete copy[this.opts.sessionId]
+            return copy
+          })
+        }
         if (this.activeAbort === controller) this.activeAbort = null
         this._status = 'idle'
         this.opts.onIdle?.(this.opts.sessionId)

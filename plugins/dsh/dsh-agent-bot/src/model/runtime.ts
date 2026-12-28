@@ -265,6 +265,7 @@ export function createAgentRuntime(host: HostServices): AgentRuntime {
     }
     const adapter = new CliAgentAdapter({
       sessionId: input.sessionId,
+      agentName: input.agentName,
       cwd: input.cwd,
       targetWorkspace: input.targetWorkspace,
       agySession,
