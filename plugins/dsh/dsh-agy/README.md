@@ -4,7 +4,9 @@
 
 DeepSeek Harness (DSH) 的 Antigravity / Google Gemini 模型供给插件：通过官方 Gemini API Key（Google AI Studio / BYOK / `GEMINI_API_KEY`）自动拉取可用模型，提供 `/agy refresh` 斜杠命令、CLI 与管理台，一键刷新 Key 与模型清单到 DSH 配置并热更新 `llm-pi-ai`。
 
-规格与边界（唯一事实来源）：[docs/specs/overview.md](./docs/specs/overview.md)。
+规格与边界（唯一事实来源）：
+- 总览：[docs/specs/overview.md](./docs/specs/overview.md)
+- `agy` CLI 实时运行态与嵌入式 Agy Hub：[plugins/cli-runtime/README.md](./plugins/cli-runtime/README.md)
 
 ## 架构
 

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import '@deepseek-ai/dsh-host-webserver'
 import { API_PREFIX, dispatchAgyApi, ROUTE_PREFIX } from './api.ts'
+import { createDefaultAgyCliStatusMonitor, createDefaultAgyHubManager } from './cli-runtime/index.ts'
 import { handleAgyCommand } from './commands.ts'
 import { FileAgyConfigStore } from './config/store.ts'
 import { PiAiLiveRegistrar } from './sync/live-registrar.ts'
@@ -112,6 +113,8 @@ export function apply(ctx: Context, options: DshAgyPluginOptions = {}): void {
   const store = new FileAgyConfigStore(options.configDir)
   const liveRegistrar = new PiAiLiveRegistrar()
   const refreshService = new AgyRefreshService({ store, liveRegistrar })
+  const cliMonitor = createDefaultAgyCliStatusMonitor()
+  const hubManager = createDefaultAgyHubManager()
   let commandRegistered = false
 
   // 软依赖 llm-pi-ai 的 piAiProviders 服务，支持运行期热注册与热更新模型列表
@@ -169,6 +172,8 @@ export function apply(ctx: Context, options: DshAgyPluginOptions = {}): void {
             refreshService,
             liveRegistrar,
             isCommandRegistered: () => commandRegistered,
+            cliMonitor,
+            hubManager,
           },
           method,
           url.pathname,
@@ -196,6 +201,7 @@ export function apply(ctx: Context, options: DshAgyPluginOptions = {}): void {
   ctx.effect(() => () => {
     if (typeof disposeApi === 'function') disposeApi()
     if (typeof disposePage === 'function') disposePage()
+    hubManager.dispose()
     liveRegistrar.dispose()
   })
 }

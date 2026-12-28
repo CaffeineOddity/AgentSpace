@@ -1,3 +1,4 @@
+import { HubPage } from './pages/hub'
 import { ModelsPage } from './pages/models'
 import { OverviewPage } from './pages/overview'
 import { SettingsPage } from './pages/settings'
@@ -17,12 +18,14 @@ function NotFound() {
 export function App() {
   const key = pageKey()
   const page =
-    key === 'settings'
-      ? <SettingsPage />
-      : key === 'models'
-        ? <ModelsPage />
-        : key === 'overview'
-          ? <OverviewPage />
-          : <NotFound />
+    key === 'hub'
+      ? <HubPage />
+      : key === 'settings'
+        ? <SettingsPage />
+        : key === 'models'
+          ? <ModelsPage />
+          : key === 'overview'
+            ? <OverviewPage />
+            : <NotFound />
   return <Shell>{page}</Shell>
 }

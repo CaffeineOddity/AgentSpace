@@ -93,6 +93,65 @@ export interface AgyConfigPatch {
   syncCordisPatch?: boolean
 }
 
+export interface AgyProcessItem {
+  pid: number
+  mode: 'print' | 'tui' | 'hub' | 'server' | 'other'
+  cwd: string
+  projectName: string
+  projectFlag?: string
+  conversationId?: string
+  elapsed: string
+  command: string
+}
+
+export interface AgentBotActiveAgyItem {
+  sessionId: string
+  agentName: string
+  cwd: string
+  projectName: string
+  conversationId?: string
+  startedAt: number
+  pid: number
+}
+
+export interface AgyActiveProjectItem {
+  path: string
+  name: string
+  state: 'busy' | 'interactive'
+  sources: string[]
+  conversationIds: string[]
+}
+
+export interface AgyHubStatusPayload {
+  state: 'stopped' | 'starting' | 'running' | 'error'
+  port: number
+  url: string
+  pid: number | null
+  cwd: string
+  external: boolean
+  embeddable: boolean
+  embedWarning: string
+  startedAt: string | null
+  lastError: string
+  recentLogs: string[]
+}
+
+export interface AgyCliStatusPayload {
+  ok: true
+  overallState: 'busy' | 'interactive' | 'idle'
+  binary: string
+  server: {
+    state: 'running' | 'inactive' | 'unavailable'
+    activeTurns: number
+    raw: string
+  }
+  processes: AgyProcessItem[]
+  agentBotActive: AgentBotActiveAgyItem[]
+  activeProjects: AgyActiveProjectItem[]
+  checkedAt: string
+  hub: AgyHubStatusPayload | null
+}
+
 const API_BASE = `${PLUGIN_ROUTE}/api`
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -123,4 +182,16 @@ export const agyApi = {
   getModels: () =>
     requestJson<{ ok: true; providerId: string; displayName: string; models: SyncedModelInfo[]; lastRefreshedAt: string | null }>('/models'),
   getPatchPreview: () => requestJson<{ ok: true; yaml: string }>('/patch-preview'),
+  getCliStatus: () => requestJson<AgyCliStatusPayload>('/cli-status'),
+  getHubStatus: () => requestJson<{ ok: true; hub: AgyHubStatusPayload }>('/hub/status'),
+  startHub: (input?: { port?: number; cwd?: string }) =>
+    requestJson<{ ok: true; hub: AgyHubStatusPayload }>('/hub/start', {
+      method: 'POST',
+      body: JSON.stringify(input ?? {}),
+    }),
+  stopHub: () =>
+    requestJson<{ ok: true; hub: AgyHubStatusPayload }>('/hub/stop', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
 }

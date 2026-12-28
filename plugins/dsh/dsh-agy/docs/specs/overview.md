@@ -58,6 +58,10 @@ flowchart LR
 | `POST` | `/agy/api/config` | 保存配置（编辑时 `apiKey` 留空保留旧密钥） |
 | `POST` | `/agy/api/refresh` | 触发一次刷新（可选传入 `{ apiKey?, dryRun? }`） |
 | `GET` | `/agy/api/models` | 返回当前已同步模型清单 |
+| `GET` | `/agy/api/cli-status` | 返回 `agy` CLI 实时运行态、活跃项目列表与 Hub 摘要（见 `plugins/cli-runtime/specs/cli-runtime.md`） |
+| `GET` | `/agy/api/hub/status` | 返回托管 `agy --hub` 状态与本地嵌入 URL |
+| `POST` | `/agy/api/hub/start` | 启动托管 `agy --hub --hub-port <port>` |
+| `POST` | `/agy/api/hub/stop` | 停止托管 `agy --hub` |
 
 ## CLI 工具
 

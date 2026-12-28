@@ -1,6 +1,10 @@
 /**
  * 管理台 HTTP API 分发器（/agy/api/*）。
  */
+import type {
+  AgyCliStatusMonitorPort,
+  AgyHubManagerPort,
+} from './cli-runtime/index.ts'
 import {
   defaultCordisPatchPath,
   defaultCredentialsPath,
@@ -20,6 +24,8 @@ export interface AgyApiDeps {
   refreshService: AgyRefreshService
   liveRegistrar: LiveRegistrarPort
   isCommandRegistered: () => boolean
+  cliMonitor?: AgyCliStatusMonitorPort
+  hubManager?: AgyHubManagerPort
 }
 
 export interface ApiResponse {
@@ -134,6 +140,71 @@ export async function dispatchAgyApi(
         ok: true,
         yaml: renderProviderPatchYaml(cfg.providerId, profile),
       },
+    }
+  }
+
+  if (method === 'GET' && path === `${API_PREFIX}/cli-status`) {
+    if (deps.cliMonitor === undefined) {
+      return { status: 503, body: { ok: false, error: 'cliMonitor 未挂载' } }
+    }
+    const [status, hub] = await Promise.all([
+      deps.cliMonitor.inspect(),
+      deps.hubManager !== undefined ? deps.hubManager.getStatus() : Promise.resolve(null),
+    ])
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...status,
+        hub,
+      },
+    }
+  }
+
+  if (method === 'GET' && path === `${API_PREFIX}/hub/status`) {
+    if (deps.hubManager === undefined) {
+      return { status: 503, body: { ok: false, error: 'hubManager 未挂载' } }
+    }
+    const hub = await deps.hubManager.getStatus()
+    return {
+      status: 200,
+      body: { ok: true, hub },
+    }
+  }
+
+  if (method === 'POST' && path === `${API_PREFIX}/hub/start`) {
+    if (deps.hubManager === undefined) {
+      return { status: 503, body: { ok: false, error: 'hubManager 未挂载' } }
+    }
+    try {
+      const rawPort = body.port
+      const port = typeof rawPort === 'number'
+        ? rawPort
+        : typeof rawPort === 'string' && rawPort.trim() !== ''
+          ? Number(rawPort.trim())
+          : undefined
+      const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
+      const hub = await deps.hubManager.start({ port, cwd })
+      return {
+        status: hub.state === 'error' ? 500 : 200,
+        body: { ok: hub.state !== 'error', hub, ...(hub.lastError ? { error: hub.lastError } : {}) },
+      }
+    } catch (err) {
+      return {
+        status: 400,
+        body: { ok: false, error: err instanceof Error ? err.message : String(err) },
+      }
+    }
+  }
+
+  if (method === 'POST' && path === `${API_PREFIX}/hub/stop`) {
+    if (deps.hubManager === undefined) {
+      return { status: 503, body: { ok: false, error: 'hubManager 未挂载' } }
+    }
+    const hub = await deps.hubManager.stop()
+    return {
+      status: 200,
+      body: { ok: true, hub },
     }
   }
 
