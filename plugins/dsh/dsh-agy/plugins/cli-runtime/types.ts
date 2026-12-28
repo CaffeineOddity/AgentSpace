@@ -61,6 +61,7 @@ export interface AgyHubStatus {
   url: string
   pid: number | null
   cwd: string
+  conversationId: string
   external: boolean
   embeddable: boolean
   embedWarning: string
@@ -72,6 +73,7 @@ export interface AgyHubStatus {
 export interface AgyHubStartInput {
   port?: number
   cwd?: string
+  conversationId?: string
 }
 
 export interface CommandRunResult {

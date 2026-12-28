@@ -2,6 +2,7 @@ import { HubPage } from './pages/hub'
 import { ModelsPage } from './pages/models'
 import { OverviewPage } from './pages/overview'
 import { SettingsPage } from './pages/settings'
+import { StatusPage } from './pages/status'
 import { PLUGIN_ROUTE } from './prefs'
 import { pageKey, Shell } from './shell'
 
@@ -18,14 +19,16 @@ function NotFound() {
 export function App() {
   const key = pageKey()
   const page =
-    key === 'hub'
-      ? <HubPage />
-      : key === 'settings'
-        ? <SettingsPage />
-        : key === 'models'
-          ? <ModelsPage />
-          : key === 'overview'
-            ? <OverviewPage />
-            : <NotFound />
+    key === 'status'
+      ? <StatusPage />
+      : key === 'hub'
+        ? <HubPage />
+        : key === 'settings'
+          ? <SettingsPage />
+          : key === 'models'
+            ? <ModelsPage />
+            : key === 'overview'
+              ? <OverviewPage />
+              : <NotFound />
   return <Shell>{page}</Shell>
 }

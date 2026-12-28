@@ -137,6 +137,7 @@ export class AgyHubManager implements AgyHubManagerPort {
   private port: number = DEFAULT_HUB_PORT
   private url = ''
   private cwd = ''
+  private conversationId = ''
   private external = false
   private embeddable = true
   private embedWarning = ''
@@ -180,6 +181,7 @@ export class AgyHubManager implements AgyHubManagerPort {
       url: this.url,
       pid: this.child?.pid ?? null,
       cwd: this.cwd,
+      conversationId: this.conversationId,
       external: this.external,
       embeddable: this.embeddable,
       embedWarning: this.embedWarning,
@@ -224,11 +226,17 @@ export class AgyHubManager implements AgyHubManagerPort {
     const nextPort = parseHubPort(input.port)
     const rawCwd = typeof input.cwd === 'string' ? input.cwd.trim() : ''
     const targetCwd = rawCwd !== '' ? resolve(rawCwd) : this.deps.defaultCwd()
+    const targetConversationId = typeof input.conversationId === 'string' ? input.conversationId.trim() : ''
     if (!existsSync(targetCwd) || !statSync(targetCwd).isDirectory()) {
       throw new Error(`Hub 启动目录不存在或不是目录: ${targetCwd}`)
     }
 
-    if (this.child !== null && this.port === nextPort && (this.state === 'running' || this.state === 'starting')) {
+    if (
+      this.child !== null &&
+      this.port === nextPort &&
+      (this.state === 'running' || this.state === 'starting')
+    ) {
+      if (targetConversationId !== '') this.conversationId = targetConversationId
       return this.getStatus()
     }
     if (this.child !== null) {
@@ -237,6 +245,7 @@ export class AgyHubManager implements AgyHubManagerPort {
 
     this.port = nextPort
     this.cwd = targetCwd
+    this.conversationId = targetConversationId
     this.lastError = ''
     this.embeddable = true
     this.embedWarning = ''
@@ -258,6 +267,7 @@ export class AgyHubManager implements AgyHubManagerPort {
     this.startedAt = this.deps.now().toISOString()
 
     const bin = this.deps.resolveBinary()
+    // 注意：agy CLI 明确禁止 --conversation 与 --hub 同时使用，只传 --hub --hub-port
     const args = ['--hub', '--hub-port', String(nextPort)]
     const proc = this.deps.spawner.spawn(bin, args, targetCwd)
     this.child = proc
@@ -319,6 +329,7 @@ export class AgyHubManager implements AgyHubManagerPort {
     this.state = 'stopped'
     this.external = false
     this.url = ''
+    this.conversationId = ''
     this.embeddable = true
     this.embedWarning = ''
     this.lastError = ''

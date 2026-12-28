@@ -128,6 +128,7 @@ export interface AgyHubStatusPayload {
   url: string
   pid: number | null
   cwd: string
+  conversationId: string
   external: boolean
   embeddable: boolean
   embedWarning: string
@@ -184,7 +185,7 @@ export const agyApi = {
   getPatchPreview: () => requestJson<{ ok: true; yaml: string }>('/patch-preview'),
   getCliStatus: () => requestJson<AgyCliStatusPayload>('/cli-status'),
   getHubStatus: () => requestJson<{ ok: true; hub: AgyHubStatusPayload }>('/hub/status'),
-  startHub: (input?: { port?: number; cwd?: string }) =>
+  startHub: (input?: { port?: number; cwd?: string; conversationId?: string }) =>
     requestJson<{ ok: true; hub: AgyHubStatusPayload }>('/hub/start', {
       method: 'POST',
       body: JSON.stringify(input ?? {}),

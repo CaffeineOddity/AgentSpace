@@ -184,7 +184,8 @@ export async function dispatchAgyApi(
           ? Number(rawPort.trim())
           : undefined
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
-      const hub = await deps.hubManager.start({ port, cwd })
+      const conversationId = typeof body.conversationId === 'string' ? body.conversationId : undefined
+      const hub = await deps.hubManager.start({ port, cwd, conversationId })
       return {
         status: hub.state === 'error' ? 500 : 200,
         body: { ok: hub.state !== 'error', hub, ...(hub.lastError ? { error: hub.lastError } : {}) },

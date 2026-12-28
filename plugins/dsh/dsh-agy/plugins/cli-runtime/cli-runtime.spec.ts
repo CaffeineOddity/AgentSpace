@@ -159,8 +159,10 @@ test('AgyHubManager 启停、URL 提取、响应头嵌入检测与 API 路由', 
   try {
     let killed = false
     let probedCount = 0
+    const spawnedArgs: string[][] = []
     const spawner: HubSpawnerPort = {
-      spawn() {
+      spawn(_bin, args) {
+        spawnedArgs.push([...args])
         let onOut: ((c: string) => void) | null = null
         let onExit: ((code: number | null, signal: string | null) => void) | null = null
         const proc: ManagedHubProcessLike = {
@@ -228,13 +230,26 @@ test('AgyHubManager 启停、URL 提取、响应头嵌入检测与 API 路由', 
       hubManager,
     }
 
-    const started = await dispatchAgyApi(apiDeps, 'POST', `${API_PREFIX}/hub/start`, { port: 4410, cwd: dir })
+    const started = await dispatchAgyApi(apiDeps, 'POST', `${API_PREFIX}/hub/start`, {
+      port: 4410,
+      cwd: dir,
+      conversationId: '2d8cb29e-31d7-45e7-9126-697cf353b0f9',
+    })
     assert.equal(started.status, 200)
-    const hubRunning = started.body.hub as { state: string; url: string; pid: number; embeddable: boolean }
+    const hubRunning = started.body.hub as {
+      state: string
+      url: string
+      pid: number
+      embeddable: boolean
+      conversationId: string
+    }
     assert.equal(hubRunning.state, 'running')
     assert.equal(hubRunning.url, 'http://127.0.0.1:4410/#t=tok-abc')
     assert.equal(hubRunning.pid, 4242)
     assert.equal(hubRunning.embeddable, false)
+    assert.equal(hubRunning.conversationId, '2d8cb29e-31d7-45e7-9126-697cf353b0f9')
+    // agy CLI 禁止 --conversation 与 --hub 同时使用，启动参数必须只含 --hub --hub-port
+    assert.deepEqual(spawnedArgs[0], ['--hub', '--hub-port', '4410'])
 
     const cliRes = await dispatchAgyApi(apiDeps, 'GET', `${API_PREFIX}/cli-status`, {})
     assert.equal(cliRes.status, 200)

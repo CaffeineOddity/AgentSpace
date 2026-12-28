@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ExternalLink, Play, RefreshCw, Square } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Copy, ExternalLink, Play, RefreshCw, Square } from 'lucide-react'
 import { Badge } from '@ui/components/ui/badge'
 import { Button } from '@ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ui/components/ui/card'
@@ -17,13 +17,33 @@ const HUB_STATE_BADGE: Record<
 }
 
 export function HubPage() {
+  const initialParams = new URLSearchParams(location.search)
+  const initialConversation = initialParams.get('conversation')?.trim() ?? ''
+  const initialCwd = initialParams.get('cwd')?.trim() ?? ''
+  const initialAutoStart = initialParams.get('autoStart') === '1'
+
   const [hub, setHub] = useState<AgyHubStatusPayload | null>(null)
   const [port, setPort] = useState('4400')
-  const [cwd, setCwd] = useState('')
+  const [cwd, setCwd] = useState(initialCwd)
+  const [conversationId, setConversationId] = useState(initialConversation)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [showLogs, setShowLogs] = useState(false)
   const [frameKey, setFrameKey] = useState(0)
+  const [copiedKind, setCopiedKind] = useState<'' | 'id' | 'cmd'>('')
+  const autoStartedRef = useRef(false)
+
+  const copyText = useCallback(async (text: string, kind: 'id' | 'cmd') => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedKind(kind)
+      setTimeout(() => {
+        setCopiedKind((prev) => (prev === kind ? '' : prev))
+      }, 2000)
+    } catch {
+      // 剪贴板不可用时忽略
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -31,25 +51,19 @@ export function HubPage() {
       setHub(res.hub)
       setPort(String(res.hub.port || 4400))
       if (res.hub.cwd) setCwd((prev) => (prev === '' ? res.hub.cwd : prev))
+      if (res.hub.conversationId) setConversationId((prev) => (prev === '' ? res.hub.conversationId : prev))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
   }, [])
 
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const handleStart = async () => {
+  const startWith = useCallback(async (opts: { port: number; cwd?: string; conversationId?: string }) => {
     setBusy(true)
     setError('')
     try {
-      const parsedPort = Number(port.trim() || '4400')
-      const res = await agyApi.startHub({
-        port: Number.isFinite(parsedPort) ? parsedPort : 4400,
-        cwd: cwd.trim() || undefined,
-      })
+      const res = await agyApi.startHub(opts)
       setHub(res.hub)
+      setPort(String(res.hub.port || opts.port))
       setFrameKey((k) => k + 1)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -57,6 +71,28 @@ export function HubPage() {
     } finally {
       setBusy(false)
     }
+  }, [load])
+
+  useEffect(() => {
+    if (initialAutoStart && !autoStartedRef.current) {
+      autoStartedRef.current = true
+      void startWith({
+        port: 4400,
+        cwd: initialCwd || undefined,
+        conversationId: initialConversation || undefined,
+      })
+      return
+    }
+    void load()
+  }, [initialAutoStart, initialConversation, initialCwd, load, startWith])
+
+  const handleStart = async () => {
+    const parsedPort = Number(port.trim() || '4400')
+    await startWith({
+      port: Number.isFinite(parsedPort) ? parsedPort : 4400,
+      cwd: cwd.trim() || undefined,
+      conversationId: conversationId.trim() || undefined,
+    })
   }
 
   const handleStop = async () => {
@@ -83,6 +119,9 @@ export function HubPage() {
             <h1 className="text-2xl font-semibold tracking-tight">Agy Hub</h1>
             <Badge variant={stateMeta.variant}>{stateMeta.label}</Badge>
             {hub?.external ? <Badge variant="outline">外部已运行</Badge> : null}
+            {hub?.conversationId ? (
+              <Badge variant="secondary" className="font-mono text-xs">conv:{hub.conversationId.slice(0, 8)}</Badge>
+            ) : null}
           </div>
           <p className="text-sm text-muted-foreground">
             按需启动本机 <code>agy --hub</code> Web UI 并直接嵌入管理台，实时查看所有项目会话与待审批操作。
@@ -122,7 +161,7 @@ export function HubPage() {
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3 pt-4">
-          <div className="grid w-32 gap-1">
+          <div className="grid w-28 gap-1">
             <label htmlFor="hub-port" className="text-xs font-medium text-muted-foreground">监听端口</label>
             <Input
               id="hub-port"
@@ -135,7 +174,7 @@ export function HubPage() {
             />
           </div>
           <div className="grid min-w-[16rem] flex-1 gap-1">
-            <label htmlFor="hub-cwd" className="text-xs font-medium text-muted-foreground">启动目录（可选，留空用家目录）</label>
+            <label htmlFor="hub-cwd" className="text-xs font-medium text-muted-foreground">启动目录（可选）</label>
             <Input
               id="hub-cwd"
               className="font-mono text-xs"
@@ -150,6 +189,42 @@ export function HubPage() {
           </Button>
         </CardContent>
       </Card>
+
+      {conversationId ? (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="flex flex-wrap items-center justify-between gap-2 pt-4 text-xs">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-foreground">
+                目标会话：<code className="font-mono">{conversationId}</code>
+              </p>
+              <p className="mt-0.5 text-muted-foreground">
+                <code>agy --hub</code> 不支持直接带 <code>--conversation</code> 启动；请在下方 Agy Hub 会话列表中点选该会话，或在终端执行续接命令。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => void copyText(conversationId, 'id')}>
+                {copiedKind === 'id' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                {copiedKind === 'id' ? '已复制 ID' : '复制会话 ID'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void copyText(
+                    cwd.trim() !== ''
+                      ? `cd ${JSON.stringify(cwd.trim())} && agy --conversation ${conversationId}`
+                      : `agy --conversation ${conversationId}`,
+                    'cmd',
+                  )
+                }
+              >
+                {copiedKind === 'cmd' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                {copiedKind === 'cmd' ? '已复制命令' : '复制终端命令'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {error || hub?.lastError ? (
         <Card>

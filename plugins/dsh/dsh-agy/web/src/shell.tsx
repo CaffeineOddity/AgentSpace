@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Cpu, LayoutDashboard, Menu, Monitor, Settings } from 'lucide-react'
+import { Activity, Cpu, LayoutDashboard, Menu, Monitor, Settings } from 'lucide-react'
 import { Button } from '@ui/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@ui/components/ui/dialog'
 import { cn } from '@ui/lib/utils'
@@ -7,6 +7,7 @@ import { PLUGIN_NAME, PLUGIN_ROUTE, PLUGIN_TITLE } from './prefs'
 
 const NAV = [
   { key: 'overview', href: PLUGIN_ROUTE, label: '概览', icon: LayoutDashboard },
+  { key: 'status', href: `${PLUGIN_ROUTE}/status`, label: '实时状态', icon: Activity },
   { key: 'hub', href: `${PLUGIN_ROUTE}/hub`, label: 'Agy Hub', icon: Monitor },
   { key: 'settings', href: `${PLUGIN_ROUTE}/settings`, label: '配置', icon: Settings },
   { key: 'models', href: `${PLUGIN_ROUTE}/models`, label: '模型清单', icon: Cpu },
