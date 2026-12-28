@@ -1,0 +1,282 @@
+[
+  {
+    "id": "pat-convert-to-csv",
+    "query": "convert to csv",
+    "kind": "pattern",
+    "intent": "convert",
+    "channels": ["google"],
+    "tags": ["data", "finance", "web", "batch", "b2b"],
+    "enabled": true,
+    "note": "CSV 是财务、电商、运营最通用的数据交付格式，通过 Suggest 扩词极易挖出高付费垂直文档转表需求（账单/报表/导出包）。"
+  },
+  {
+    "id": "pat-convert-to-markdown",
+    "query": "convert to markdown",
+    "kind": "pattern",
+    "intent": "convert",
+    "channels": ["google", "hn"],
+    "tags": ["dev", "ai-workflow", "web", "client-side-feasible"],
+    "enabled": true,
+    "note": "LLM/知识库工作流催生大量 PDF/HTML/Word/Notion 转干净 Markdown 需求，开发者与创作者付费买断或 API 积分意愿高。"
+  },
+  {
+    "id": "pat-export-to-excel",
+    "query": "export to excel",
+    "kind": "pattern",
+    "intent": "convert",
+    "channels": ["google", "chrome-store"],
+    "tags": ["data", "saas-gap", "extension", "b2b"],
+    "enabled": true,
+    "note": "大量 SaaS 与网页后台不提供或高价锁死导出功能，围绕具体平台做一键导出插件是极稳的轻量订阅/买断路线。"
+  },
+  {
+    "id": "seed-bank-statement-pdf-to-csv",
+    "query": "bank statement pdf to csv",
+    "kind": "seed",
+    "intent": "convert",
+    "channels": ["google", "reddit"],
+    "tags": ["pdf", "finance", "web", "b2b", "credit-pack"],
+    "enabled": true,
+    "note": "小微企业主、会计与自由职业报税高频痛点，付费意愿强（$15-$29/月或页数积分包），且可主打本地解析无隐私泄露切入。"
+  },
+  {
+    "id": "seed-heic-to-jpg-batch",
+    "query": "heic to jpg batch",
+    "kind": "seed",
+    "intent": "convert",
+    "channels": ["google", "app-store"],
+    "tags": ["image", "web", "client-side-feasible", "batch", "ads-plus-pro"],
+    "enabled": true,
+    "note": "iPhone 图片跨平台常青刚需，纯前端 WASM 本地批量转换零服务器成本，适合免费单张引流 + 批量/桌面版买断。"
+  },
+  {
+    "id": "seed-svg-to-png-transparent",
+    "query": "svg to png transparent",
+    "kind": "seed",
+    "intent": "convert",
+    "channels": ["google"],
+    "tags": ["image", "design", "web", "client-side-feasible", "single-screen-io"],
+    "enabled": true,
+    "note": "设计师与运营高频单点工具，纯浏览器 Canvas 3天可出 MVP，适合作为垂直图形工具站流量入口叠加 Pro 批量导出。"
+  },
+  {
+    "id": "seed-json-to-typescript-online",
+    "query": "json to typescript online",
+    "kind": "seed",
+    "intent": "convert",
+    "channels": ["google", "hn"],
+    "tags": ["dev", "web", "client-side-feasible", "single-screen-io"],
+    "enabled": true,
+    "note": "前后端开发者高频工具词，纯前端零成本，易衍生 Zod/Schema/Mock 生成套件并通过 CLI 或 IDE 插件买断变现。"
+  },
+  {
+    "id": "pat-how-to-remove-online",
+    "query": "how to remove",
+    "kind": "pattern",
+    "intent": "how-to",
+    "channels": ["google"],
+    "tags": ["utility", "web", "pain-friction"],
+    "enabled": true,
+    "note": "「移除类」痛点（去空白页/去水印/去密码/去背景/去元数据/去静音）目标极明确，用户愿为一次干净无水印输出付费。"
+  },
+  {
+    "id": "pat-how-to-compress-under",
+    "query": "how to compress",
+    "kind": "pattern",
+    "intent": "how-to",
+    "channels": ["google"],
+    "tags": ["pdf", "image", "video", "web", "client-side-feasible"],
+    "enabled": true,
+    "note": "扩词后能精准命中带硬性体积限制的场景（签证/求职/政务/Discord 附件），转化率远高于泛泛的压缩词。"
+  },
+  {
+    "id": "seed-compress-pdf-under-1mb",
+    "query": "how to compress pdf under 1mb",
+    "kind": "seed",
+    "intent": "how-to",
+    "channels": ["google"],
+    "tags": ["pdf", "web", "client-side-feasible", "single-screen-io", "privacy"],
+    "enabled": true,
+    "note": "政务申报与求职上传强刚需，明确目标大小阈值；主打「本地压缩不上传+精准控体积」可直接差异化打击云端大站。"
+  },
+  {
+    "id": "seed-remove-pdf-password-without-adobe",
+    "query": "how to remove pdf password without adobe",
+    "kind": "seed",
+    "intent": "how-to",
+    "channels": ["google", "reddit"],
+    "tags": ["pdf", "web", "client-side-feasible", "privacy", "anti-giant"],
+    "enabled": true,
+    "note": "自带反巨头意图，且密码文档极敏感，纯前端离线解密直击信任痛点，可走免费单份 + 批量解锁积分包/买断。"
+  },
+  {
+    "id": "seed-split-pdf-by-bookmarks",
+    "query": "how to split pdf by bookmarks",
+    "kind": "seed",
+    "intent": "how-to",
+    "channels": ["google"],
+    "tags": ["pdf", "b2b", "web", "client-side-feasible", "niche"],
+    "enabled": true,
+    "note": "律师、招投标、出版行业处理数百页长 PDF 的细分刚需，通用工具站多不支持或锁在高价套餐，1周可做精准 MVP。"
+  },
+  {
+    "id": "seed-generate-srt-from-video-offline",
+    "query": "how to generate srt from video offline",
+    "kind": "seed",
+    "intent": "how-to",
+    "channels": ["google", "app-store"],
+    "tags": ["video", "creator", "macos", "privacy", "one-time"],
+    "enabled": true,
+    "note": "创作者字幕提取刚需，云端字幕 SaaS 月费高昂；基于本地 Whisper 封装轻量买断客户端，无云端推理成本。"
+  },
+  {
+    "id": "pat-simple-alternative-to",
+    "query": "simple alternative to",
+    "kind": "pattern",
+    "intent": "alternative",
+    "channels": ["google", "reddit", "hn"],
+    "tags": ["saas-gap", "one-time", "indie-friendly"],
+    "enabled": true,
+    "note": "专门捕获被企业级臃肿软件劝退的个人与小团队，做掉核心 20% 功能卖 1/5 价格或买断是独立开发最稳模型。"
+  },
+  {
+    "id": "pat-alternative-no-watermark",
+    "query": "alternative no watermark",
+    "kind": "pattern",
+    "intent": "alternative",
+    "channels": ["google"],
+    "tags": ["video", "pdf", "design", "pain-friction"],
+    "enabled": true,
+    "note": "强制水印是工具类产品引发搜索替代的首要导火索，能快速定位竞品怨气最重、转化最快的细分工具词。"
+  },
+  {
+    "id": "seed-adobe-acrobat-alternative-one-time",
+    "query": "adobe acrobat alternative one time payment",
+    "kind": "seed",
+    "intent": "alternative",
+    "channels": ["google", "reddit"],
+    "tags": ["pdf", "macos", "web", "one-time", "anti-giant"],
+    "enabled": true,
+    "note": "全球反订阅税高意向买断池，用户明确带付费意愿且拒绝月付，极适合 $19-$39 买断的轻量 PDF 工具。"
+  },
+  {
+    "id": "seed-loom-alternative-local-recording",
+    "query": "loom alternative local recording",
+    "kind": "seed",
+    "intent": "alternative",
+    "channels": ["google", "hn", "app-store"],
+    "tags": ["video", "creator", "macos", "one-time", "privacy"],
+    "enabled": true,
+    "note": "录屏买断赛道已被充分验证，本地录制免去高额视频存储与带宽成本，聚焦轻量剪辑+快速导出即可出 MVP。"
+  },
+  {
+    "id": "seed-simple-calendly-alternative",
+    "query": "simple calendly alternative",
+    "kind": "seed",
+    "intent": "alternative",
+    "channels": ["google", "reddit"],
+    "tags": ["productivity", "freelancer", "web", "light-subscription"],
+    "enabled": true,
+    "note": "独立咨询师/自由职业者只需要极简日历预约页，反感复杂团队套餐，可做极简低价年付或一次性买断。"
+  },
+  {
+    "id": "pat-is-there-a-tool",
+    "query": "is there a tool",
+    "kind": "pattern",
+    "intent": "pain-point",
+    "channels": ["reddit", "hn"],
+    "tags": ["community", "early-signal", "workflow"],
+    "enabled": true,
+    "note": "社区最典型的「持币找工具」问法，能抢在 SEO 大词卷起来之前挖到高频重复人工痛点。"
+  },
+  {
+    "id": "pat-tired-of-paying-for",
+    "query": "tired of paying for",
+    "kind": "pattern",
+    "intent": "pain-point",
+    "channels": ["reddit", "hn"],
+    "tags": ["community", "subscription-fatigue", "one-time"],
+    "enabled": true,
+    "note": "精准筛出用户已经掏过钱但对高月费不满的赛道，直接验证付费能力并指向「本地化/买断替代」切入点。"
+  },
+  {
+    "id": "pat-why-is-there-no-simple",
+    "query": "why is there no simple",
+    "kind": "pattern",
+    "intent": "pain-point",
+    "channels": ["reddit", "hn"],
+    "tags": ["community", "product-gap", "indie-friendly"],
+    "enabled": true,
+    "note": "高信噪比产品缺口发现词，帖子评论区往往直接列出竞品缺陷和用户愿付的价格区间。"
+  },
+  {
+    "id": "seed-invoice-generator-no-signup",
+    "query": "invoice generator no signup",
+    "kind": "seed",
+    "intent": "pain-point",
+    "channels": ["google", "reddit"],
+    "tags": ["finance", "freelancer", "web", "client-side-feasible", "single-screen-io"],
+    "enabled": true,
+    "note": "自由职业高频刚需，用户极度反感填完账单才弹强注册付费墙；本地存储免费 + 品牌模板/多币种/批量归档收费极易转化。"
+  },
+  {
+    "id": "seed-hn-lightweight-alternative-to",
+    "query": "lightweight alternative to",
+    "kind": "seed",
+    "intent": "pain-point",
+    "channels": ["hn", "reddit"],
+    "tags": ["dev", "community", "one-time", "indie-friendly"],
+    "enabled": true,
+    "note": "HN 与技术社区高消费力人群高频求推荐词，偏好简洁、无臃肿、隐私友好、可买断或轻订阅的小工具。"
+  },
+  {
+    "id": "pat-chrome-extension-export",
+    "query": "chrome extension export",
+    "kind": "pattern",
+    "intent": "store-gap",
+    "channels": ["google", "chrome-store"],
+    "tags": ["extension", "data", "b2b", "extension-or-utility"],
+    "enabled": true,
+    "note": "浏览器插件最高效变现品类之一（导出表格/评论/订单/聊天记录），商店自带搜索流量且开发周期短。"
+  },
+  {
+    "id": "pat-macos-menu-bar-app",
+    "query": "macos menu bar app",
+    "kind": "pattern",
+    "intent": "store-gap",
+    "channels": ["google", "reddit", "app-store"],
+    "tags": ["macos", "utility", "one-time", "extension-or-utility"],
+    "enabled": true,
+    "note": "macOS 菜单栏微工具用户付费心智成熟，单点功能做好看即可在 App Store 或 Gumroad 卖 $5-$19 买断。"
+  },
+  {
+    "id": "seed-copy-html-table-to-csv-extension",
+    "query": "copy html table to csv chrome extension",
+    "kind": "seed",
+    "intent": "store-gap",
+    "channels": ["google", "chrome-store"],
+    "tags": ["extension", "data", "b2b", "extension-or-utility", "client-side-feasible"],
+    "enabled": true,
+    "note": "运营/数据分析师高频痛点，1周内可上线 MVP；基础单表免费，分页自动抓取/定时导出/直连 Sheets 付费。"
+  },
+  {
+    "id": "seed-full-page-screenshot-to-pdf-extension",
+    "query": "full page screenshot to pdf chrome extension",
+    "kind": "seed",
+    "intent": "store-gap",
+    "channels": ["google", "chrome-store"],
+    "tags": ["extension", "pdf", "productivity", "extension-or-utility", "client-side-feasible"],
+    "enabled": true,
+    "note": "法务取证、客服工单与设计归档常青刚需，商店大量旧插件充满广告或排版错位，主打干净本地输出与去水印买断。"
+  },
+  {
+    "id": "seed-receipt-scanner-export-csv-offline",
+    "query": "receipt scanner export csv offline",
+    "kind": "seed",
+    "intent": "store-gap",
+    "channels": ["google", "app-store"],
+    "tags": ["ios", "finance", "privacy", "one-time", "extension-or-utility"],
+    "enabled": true,
+    "note": "差旅报销与小微记账刚需，现有 App Store 头部产品普遍高额订阅且强绑云账号，端侧 OCR + 买断直击痛点。"
+  }
+]
