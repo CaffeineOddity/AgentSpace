@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>今日新闻</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f3f0e8;
+        --paper: #fffcf7;
+        --ink: #1d1916;
+        --muted: #6f675f;
+        --line: #e3dbd0;
+        --accent: #9a3412;
+        --chip: #efeae2;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.5 "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 12px 16px;
+      }
+      .top {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        flex: none;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        min-width: 0;
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+      .counts {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .feeds {
+        display: flex;
+        gap: 8px;
+        justify-self: center;
+      }
+      .collect {
+        justify-self: end;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .collect button {
+        border-radius: 999px;
+        padding: 4px 12px;
+        font-size: 14px;
+      }
+      #collect {
+        background: var(--accent);
+        color: var(--paper);
+      }
+      #publish {
+        background: var(--chip);
+        color: var(--ink);
+      }
+      .collect button:disabled { opacity: 0.6; }
+      #collect-status {
+        margin: 0;
+        max-width: 280px;
+        overflow: hidden;
+        color: var(--muted);
+        font-size: 13px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+        margin-top: 10px;
+        overflow: hidden;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .side {
+        min-height: 0;
+        overflow: hidden;
+        border-right: 1px solid var(--line);
+      }
+      .sources {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        height: 100%;
+        margin: 0;
+        padding: 8px;
+        overflow: auto;
+        list-style: none;
+        scrollbar-width: none;
+      }
+      .sources::-webkit-scrollbar {
+        display: none;
+      }
+      .board {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+      }
+      button {
+        border: 0;
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        cursor: pointer;
+      }
+      .feeds button {
+        border-radius: 999px;
+        background: var(--chip);
+        padding: 4px 12px;
+        font-size: 14px;
+      }
+      .sources button {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 7px 10px;
+        border-radius: 8px;
+        text-align: left;
+        font-size: 14px;
+      }
+      .sources .count {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      button[aria-pressed="true"] {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      button[aria-pressed="true"] .count { color: inherit; }
+      #list {
+        flex: 1;
+        min-height: 0;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      #list::-webkit-scrollbar {
+        display: none;
+      }
+      #list li {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        padding: 14px 16px;
+        border-top: 1px solid var(--line);
+      }
+      #list li:first-child { border-top: 0; }
+      .meta {
+        display: flex;
+        flex: none;
+        gap: 12px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      #list a {
+        flex: 1;
+        min-width: 0;
+        color: inherit;
+        font-size: 17px;
+        text-decoration-color: transparent;
+        text-underline-offset: 3px;
+      }
+      #list a:hover { color: var(--accent); text-decoration-color: currentColor; }
+      .empty {
+        margin: 0;
+        padding: 16px;
+        color: var(--muted);
+      }
+      .fallback {
+        margin-top: 24px;
+        padding: 16px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .fallback[hidden], .empty[hidden], ol[hidden] { display: none; }
+      .fallback input { margin-top: 8px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="top">
+        <div class="brand">
+          <h1 id="title" data-testid="page-title">今日新闻</h1>
+          <p id="counts" class="counts" data-testid="counts"></p>
+        </div>
+        <div class="feeds" role="group" aria-label="区域">
+          <button type="button" data-feed="cn" data-testid="feed-cn">cn 国内</button>
+          <button type="button" data-feed="intl" data-testid="feed-intl">intl 国际</button>
+        </div>
+        <div class="collect">
+          <p id="collect-status"></p>
+          <button type="button" id="publish" data-testid="publish">发布</button>
+          <button type="button" id="collect" data-testid="collect">采集</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side">
+          <ul id="sources" class="sources" aria-label="来源"></ul>
+        </aside>
+        <section class="board">
+          <ol id="list" data-testid="news-list"></ol>
+          <p id="empty" class="empty" hidden>这一边没有新闻。</p>
+        </section>
+      </div>
+      <section id="fallback" class="fallback" hidden>
+        <p id="fallback-text"></p>
+        <label>
+          选择 news.json
+          <input id="pick" type="file" accept=".json,application/json" />
+        </label>
+      </section>
+    </main>
+    <script id="region-map" type="application/json">__REGIONS__</script>
+    <script id="news-data" type="application/json">__NEWS__</script>
+    <script id="action-status" type="application/json">__STATUS__</script>
+    <script>
+      const regions = JSON.parse(
+        document.getElementById('region-map').textContent
+      );
+      const titleEl = document.getElementById('title');
+      const countsEl = document.getElementById('counts');
+      const sourcesEl = document.getElementById('sources');
+      const listEl = document.getElementById('list');
+      const emptyEl = document.getElementById('empty');
+      const fallbackEl = document.getElementById('fallback');
+      const state = { feed: 'cn', source: '', items: [], reason: {} };
+
+      function feedOf(source) {
+        return regions[source]?.feed === 'intl' ? 'intl' : 'cn';
+      }
+
+      function labelOf(source) {
+        return regions[source]?.label || source;
+      }
+
+      function formatTime(value) {
+        if (!value) return '';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Shanghai',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).formatToParts(date);
+        const pick = (type) =>
+          parts.find((part) => part.type === type)?.value ?? '';
+        const hour = pick('hour') === '24' ? '00' : pick('hour');
+        return `${pick('year')}-${pick('month')}-${pick('day')} ${hour}:${pick('minute')}`;
+      }
+
+      function readHash() {
+        const raw = location.hash.replace(/^#/, '');
+        const [feedPart, sourcePart = ''] = raw.split('/');
+        state.feed = feedPart === 'intl' ? 'intl' : 'cn';
+        state.source = decodeURIComponent(sourcePart);
+      }
+
+      function writeHash() {
+        const next = state.source
+          ? `#${state.feed}/${encodeURIComponent(state.source)}`
+          : `#${state.feed}`;
+        if (location.hash !== next) history.replaceState(null, '', next);
+      }
+
+      function render() {
+        const inFeed = state.items.filter(
+          (item) => feedOf(item.source) === state.feed
+        );
+        const counts = new Map();
+        for (const item of inFeed) {
+          counts.set(item.source, (counts.get(item.source) ?? 0) + 1);
+        }
+        const missing = Object.keys(regions).filter(
+          (id) => feedOf(id) === state.feed && !counts.has(id)
+        );
+        const sources = [...counts.keys(), ...missing];
+        if (state.source && !sources.includes(state.source)) state.source = '';
+        const visible = state.source
+          ? inFeed.filter((item) => item.source === state.source)
+          : inFeed;
+        const cnCount = state.items.filter(
+          (item) => feedOf(item.source) === 'cn'
+        ).length;
+        const intlCount = state.items.length - cnCount;
+
+        titleEl.textContent = state.date
+          ? `${state.date}-今日新闻`
+          : '今日新闻';
+        document.title = titleEl.textContent;
+        countsEl.textContent =
+          `cn新闻${cnCount}条 · intl新闻${intlCount}条`;
+
+        for (const button of document.querySelectorAll('[data-feed]')) {
+          button.setAttribute(
+            'aria-pressed',
+            String(button.dataset.feed === state.feed)
+          );
+        }
+
+        sourcesEl.replaceChildren();
+        sourcesEl.append(sourceRow('', '全部', inFeed.length, state.source === ''));
+        for (const source of sources) {
+          sourcesEl.append(
+            sourceRow(
+              source,
+              labelOf(source),
+              counts.get(source) ?? 0,
+              state.source === source
+            )
+          );
+        }
+
+        listEl.replaceChildren();
+        for (const item of visible) {
+          const li = document.createElement('li');
+          const link = document.createElement('a');
+          link.href = item.link;
+          link.target = '_blank';
+          link.rel = 'noreferrer';
+          link.textContent = item.title || item.link;
+          const meta = document.createElement('p');
+          meta.className = 'meta';
+          const time = formatTime(item.publishedAt);
+          if (time) {
+            const timeEl = document.createElement('span');
+            timeEl.textContent = time;
+            meta.append(timeEl);
+          }
+          const sourceEl = document.createElement('span');
+          sourceEl.textContent = labelOf(item.source);
+          meta.append(sourceEl);
+          li.append(link, meta);
+          listEl.append(li);
+        }
+        const none = visible.length === 0;
+        const selectedReason =
+          state.source && (counts.get(state.source) ?? 0) === 0
+            ? reasonOf(state.source)
+            : '';
+        emptyEl.textContent = selectedReason || '这一边没有新闻。';
+        listEl.hidden = none;
+        emptyEl.hidden = !none;
+        writeHash();
+      }
+
+      function reasonOf(source) {
+        const text = state.reason?.[source];
+        return typeof text === 'string' ? text : '';
+      }
+
+      function sourceRow(source, label, count, pressed) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.source = source;
+        button.dataset.testid = source ? `source-${source}` : 'source-all';
+        button.setAttribute('aria-pressed', String(pressed));
+        const name = document.createElement('span');
+        name.textContent = label;
+        const total = document.createElement('span');
+        total.className = 'count';
+        total.textContent = String(count);
+        button.append(name, total);
+        item.append(button);
+        return item;
+      }
+
+      function show(body) {
+        if (!body || !Array.isArray(body.items)) {
+          throw new Error('news.json 缺少 items');
+        }
+        state.date = typeof body.date === 'string' ? body.date : '';
+        state.items = body.items;
+        state.reason =
+          body.reason && typeof body.reason === 'object' ? body.reason : {};
+        fallbackEl.hidden = true;
+        readHash();
+        render();
+      }
+
+      function showFallback(message) {
+        fallbackEl.hidden = false;
+        document.getElementById('fallback-text').textContent = message;
+        listEl.hidden = true;
+        emptyEl.hidden = true;
+      }
+
+      document.querySelector('.feeds').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-feed]');
+        if (!button) return;
+        state.feed = button.dataset.feed;
+        state.source = '';
+        render();
+      });
+
+      sourcesEl.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-source]');
+        if (!button) return;
+        state.source = button.dataset.source;
+        render();
+      });
+
+      document.getElementById('pick').addEventListener('change', async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        try {
+          show(JSON.parse(await file.text()));
+        } catch (error) {
+          showFallback(error instanceof Error ? error.message : '无法读取 JSON');
+        }
+      });
+
+      window.addEventListener('hashchange', () => {
+        readHash();
+        render();
+      });
+
+      const actionButtons = [
+        document.getElementById('collect'),
+        document.getElementById('publish'),
+      ];
+      const collectStatus = document.getElementById('collect-status');
+
+      function setBusy(busy) {
+        for (const button of actionButtons) button.disabled = busy;
+      }
+
+      function readActionStatus() {
+        const node = document.getElementById('action-status');
+        if (!node) return;
+        let status;
+        try {
+          status = JSON.parse(node.textContent);
+        } catch (error) {
+          return;
+        }
+        if (!status || typeof status !== 'object') return;
+        const at = Date.parse(status.at);
+        if (!Number.isFinite(at) || Date.now() - at > 15 * 60 * 1000) return;
+        if (status.ok === false) {
+          collectStatus.textContent = status.error || '失败';
+          return;
+        }
+        if (status.action === 'publish') {
+          collectStatus.textContent = status.message || '已提交发布';
+        }
+      }
+
+      function openAction(action, label) {
+        setBusy(true);
+        collectStatus.textContent = label;
+        window.location.assign(`newsradar://${action}`);
+      }
+
+      document.getElementById('collect').addEventListener('click', () => {
+        openAction('collect', '采集中，完成后刷新');
+      });
+      document.getElementById('publish').addEventListener('click', () => {
+        openAction('publish', '发布中');
+      });
+
+      try {
+        show(JSON.parse(document.getElementById('news-data').textContent));
+      } catch (error) {
+        showFallback(
+          error instanceof Error ? error.message : '页面里没有新闻数据'
+        );
+      }
+      readActionStatus();
+    </script>
+  </body>
+</html>

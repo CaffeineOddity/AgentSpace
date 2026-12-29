@@ -7,3 +7,5 @@ design/
 .dist
 **/*/dist
 .DS_Store
+skills/**/out/**/*
+skills/**/output/**/*

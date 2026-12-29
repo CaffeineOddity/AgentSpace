@@ -293,7 +293,9 @@
     "app-radar-collect",
     "opportunity-radar",
     "remotion-best-practices",
-    "hyperframes-cli"
+    "hyperframes-cli",
+    "write-news",
+    "news-radar",
 
   ]
 }
