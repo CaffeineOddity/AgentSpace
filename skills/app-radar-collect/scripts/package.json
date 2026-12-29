@@ -1,0 +1,12 @@
+{
+  "name": "app-radar-collect",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "google-play-scraper": "10.1.4"
+  }
+}

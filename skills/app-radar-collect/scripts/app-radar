@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Unified entry point for the four App radar collection commands."""
+import os, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+COMMANDS = {
+    "app-store": ("python3", "collect_app_store.py", "App Store new apps and chart changes (5 regions)"),
+    "google-play": ("node", "collect_google_play.mjs", "Google Play new apps and chart changes (4 regions)"),
+    "x-reddit-24": ("python3", "collect_x_reddit_24.py", "X and Reddit discussions from the past 24 hours"),
+    "ideas-brief": ("python3", "collect_ideas_brief.py", "Cross-platform daily App ideas brief"),
+}
+
+def usage():
+    print("Usage: app-radar <command> [options]\n")
+    for name, (_, _, desc) in COMMANDS.items():
+        print(f"  {name:<14} {desc}")
+    print("\nRun app-radar <command> --help for command options.")
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        usage()
+        return
+    if args[0] not in COMMANDS:
+        print(f"error: unknown command: {args[0]}\n", file=sys.stderr)
+        usage()
+        sys.exit(2)
+    runtime, script, _ = COMMANDS[args[0]]
+    path = os.path.join(HERE, script)
+    argv = [sys.executable, "-B", path] if runtime == "python3" else ["node", path]
+    try:
+        os.execvp(argv[0], argv + args[1:])
+    except FileNotFoundError as e:
+        print(f"error: runtime not found: {e}", file=sys.stderr)
+        sys.exit(127)
+
+if __name__ == "__main__":
+    main()
