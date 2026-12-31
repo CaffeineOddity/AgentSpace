@@ -37,9 +37,19 @@ flowchart LR
 
 生成的插件使用 React、Tailwind 和仓库 `ui/` 里的 Radix（shadcn）组件，默认布局是侧边栏 + 主窗口。页面地址：`http://127.0.0.1:3080/<插件名>`。验收与边界见 [docs/specs/create-plugin.md](./docs/specs/create-plugin.md)。
 
-## 通用安装方式
+## 通用安装与宿主管理
 
-仓库根目录提供 `run.sh` 统一管理插件的发布与安装。三种安装模式互斥：
+仓库根目录提供 `run.sh` 统一管理 **DSH 宿主** 与 **插件发布/安装**，执行 `./run.sh --link` 可将其软链接到 `~/.dsh/run.sh` 作为唯一维护入口：
+
+```bash
+# DSH 宿主管理（全局命令）
+./run.sh --link                  # 软链接本脚本到 ~/.dsh/run.sh（原文件自动备份）
+./run.sh -r [-n]                 # 重启 dsh web（杀 3080 进程树 + 清理挂起/孤儿 agy --print）
+./run.sh -u [latest|next|ver]    # 升级 @deepseek-ai/dsh
+./run.sh -v                      # 查看当前 @deepseek-ai/dsh 版本
+```
+
+三种插件安装模式互斥：
 
 ```mermaid
 flowchart LR
