@@ -97,6 +97,7 @@ export interface AgyProcessItem {
   pid: number
   mode: 'print' | 'tui' | 'hub' | 'server' | 'other'
   processState: string
+  tty: string
   suspended: boolean
   cwd: string
   projectName: string
@@ -124,6 +125,7 @@ export interface AgyActiveProjectItem {
   sources: string[]
   conversationIds: string[]
   taskSummaries: string[]
+  pids: number[]
 }
 
 export interface AgyHubStatusPayload {

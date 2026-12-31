@@ -34,15 +34,16 @@ test('parseServerStatus / parseAgyProcessesFromPs / parseLsofCwdOutput 解析准
   )
 
   const psOut = [
-    '  101 S 00:12 /Users/me/.local/bin/agy --print "检查代码" --output-format json --conversation conv-11',
-    '  102 S+ 05:30 agy --project AgentSpace',
-    '  103 S 10:00 agy --hub --hub-port 4400',
-    '  104 R 00:01 agy server status',
-    '  105 S 02:00 node some-other-app.js',
-    '  106 T 01-13:15:29 /Users/me/.local/bin/agy --print 用户[ou_1]: 帮我改脚本 --output-format json --conversation conv-stopped',
+    '  101 S ?? 00:12 /Users/me/.local/bin/agy --print "检查代码" --output-format json --conversation conv-11',
+    '  102 S+ ttys001 05:30 agy --project AgentSpace',
+    '  103 S ?? 10:00 agy --hub --hub-port 4400',
+    '  104 R ttys001 00:01 agy server status',
+    '  105 S ?? 02:00 node some-other-app.js',
+    '  106 T ?? 01-13:15:29 /Users/me/.local/bin/agy --print 用户[ou_1]: 帮我改脚本 --output-format json --conversation conv-stopped',
+    '  107 S ?? 07:35 /Users/me/.local/bin/agy',
   ].join('\n')
   const procs = parseAgyProcessesFromPs(psOut)
-  assert.equal(procs.length, 4)
+  assert.equal(procs.length, 5)
   assert.equal(procs[0]?.pid, 101)
   assert.equal(procs[0]?.mode, 'print')
   assert.equal(procs[0]?.suspended, false)
@@ -50,6 +51,7 @@ test('parseServerStatus / parseAgyProcessesFromPs / parseLsofCwdOutput 解析准
   assert.equal(procs[0]?.conversationId, 'conv-11')
   assert.equal(procs[1]?.pid, 102)
   assert.equal(procs[1]?.mode, 'tui')
+  assert.equal(procs[1]?.tty, 'ttys001')
   assert.equal(procs[1]?.projectFlag, 'AgentSpace')
   assert.equal(procs[2]?.pid, 103)
   assert.equal(procs[2]?.mode, 'hub')
@@ -57,6 +59,9 @@ test('parseServerStatus / parseAgyProcessesFromPs / parseLsofCwdOutput 解析准
   assert.equal(procs[3]?.processState, 'T')
   assert.equal(procs[3]?.suspended, true)
   assert.equal(procs[3]?.taskSummary, '用户[ou_1]: 帮我改脚本')
+  // 无 tty（??）的后台驻留 agy 进程归类为 server，不误判为终端 TUI
+  assert.equal(procs[4]?.pid, 107)
+  assert.equal(procs[4]?.mode, 'server')
 
   const cwds = parseLsofCwdOutput('p101\nfcwd\nn/tmp/proj-a\np102\nfcwd\nn/tmp/proj-b\n')
   assert.equal(cwds.get(101), '/tmp/proj-a')
@@ -98,7 +103,7 @@ test('AgyCliStatusMonitor 正确汇总 busy / interactive / idle 与活跃项目
         }
         if (bin === 'ps') {
           return {
-            stdout: '  201 S 00:05 agy --print "fix" --conversation conv-a\n  202 S+ 01:00 agy\n  203 T 01-07:00:00 agy --print "已挂起任务" --conversation conv-stale\n',
+            stdout: '  201 S ?? 00:05 agy --print "fix" --conversation conv-a\n  202 S+ ttys002 01:00 agy\n  203 T ?? 01-07:00:00 agy --print "已挂起任务" --conversation conv-stale\n',
             stderr: '',
             exitCode: 0,
           }
@@ -126,16 +131,18 @@ test('AgyCliStatusMonitor 正确汇总 busy / interactive / idle 与活跃项目
     assert.equal(snapBusy.activeProjects[0]?.state, 'busy')
     assert.deepEqual(snapBusy.activeProjects[0]?.conversationIds, ['conv-a'])
     assert.deepEqual(snapBusy.activeProjects[0]?.taskSummaries, ['fix'])
+    assert.deepEqual(snapBusy.activeProjects[0]?.pids, [9991, 201])
     assert.equal(snapBusy.activeProjects[1]?.name, 'proj-b')
     assert.equal(snapBusy.activeProjects[1]?.state, 'interactive')
+    assert.deepEqual(snapBusy.activeProjects[1]?.pids, [202])
 
-    // 只有后台 hub、server 或已暂停 T 状态进程、无活跃回合时应判定为 idle
+    // 只有后台 hub、server（含无 tty 驻留进程）或已暂停 T 状态进程、无活跃回合时应判定为 idle
     const idleMonitor = new AgyCliStatusMonitor({
       runner: {
         async run(bin) {
           if (bin === 'agy') return { stdout: 'Status: running\nActive turns: 0\n', stderr: '', exitCode: 0 }
-          if (bin === 'ps') return { stdout: '  301 S 10:00 agy --hub --hub-port 4400\n  302 S 20:00 agy server run\n  303 T 01-13:00:00 agy --print "卡死进程"\n', stderr: '', exitCode: 0 }
-          return { stdout: 'p301\nfcwd\nn/tmp\np303\nfcwd\nn/tmp/ceo\n', stderr: '', exitCode: 0 }
+          if (bin === 'ps') return { stdout: '  301 S ?? 10:00 agy --hub --hub-port 4400\n  302 S ?? 20:00 agy server run\n  303 T ?? 01-13:00:00 agy --print "卡死进程"\n  304 S ?? 07:35 /Users/me/.local/bin/agy\n', stderr: '', exitCode: 0 }
+          return { stdout: 'p301\nfcwd\nn/tmp\np303\nfcwd\nn/tmp/ceo\np304\nfcwd\nn/tmp/ceo\n', stderr: '', exitCode: 0 }
         },
       },
       resolveBinary: () => 'agy',

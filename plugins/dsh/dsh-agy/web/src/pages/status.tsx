@@ -77,6 +77,9 @@ export function StatusPage() {
   }, [load])
 
   const stateMeta = cliStatus ? STATE_LABEL[cliStatus.overallState] : null
+  const processByPid = new Map((cliStatus?.processes ?? []).map((p) => [p.pid, p]))
+  const attachedPids = new Set((cliStatus?.activeProjects ?? []).flatMap((proj) => proj.pids))
+  const otherProcesses = (cliStatus?.processes ?? []).filter((p) => !attachedPids.has(p.pid))
 
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-4">
@@ -172,31 +175,40 @@ export function StatusPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">正在操作的项目</CardTitle>
-          <CardDescription>综合 agent-bot 活跃回合与本机 agy 进程工作目录（cwd）自动汇总。</CardDescription>
+          <CardTitle className="text-base">
+            项目与进程（活跃项目 {cliStatus?.activeProjects.length ?? 0} · 本机进程 {cliStatus?.processes.length ?? 0}）
+          </CardTitle>
+          <CardDescription>
+            合并展示 agent-bot 活跃回合与本机 agy 进程；后台驻留 Server / Hub 与暂停进程单独归档在下方。
+          </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-2">
+        <CardContent className="grid gap-3">
           {cliStatus && cliStatus.activeProjects.length > 0 ? (
-            cliStatus.activeProjects.map((proj) => (
-              <div
-                key={`${proj.path}-${proj.name}`}
-                className="flex flex-wrap items-start justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <b className="text-sm">{proj.name}</b>
-                    <Badge variant={proj.state === 'busy' ? 'success' : 'outline'}>
-                      {proj.state === 'busy' ? '执行中' : '交互中'}
-                    </Badge>
-                    {proj.sources.map((src) => (
-                      <Badge key={src} variant="secondary" className="text-xs">{src}</Badge>
-                    ))}
+            cliStatus.activeProjects.map((proj) => {
+              const projProcs = proj.pids
+                .map((pid) => processByPid.get(pid))
+                .filter((p): p is NonNullable<typeof p> => p !== undefined)
+              return (
+                <div
+                  key={`${proj.path}-${proj.name}`}
+                  className="grid gap-2 rounded-md border bg-muted/30 px-3 py-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b className="text-sm">{proj.name}</b>
+                      <Badge variant={proj.state === 'busy' ? 'success' : 'outline'}>
+                        {proj.state === 'busy' ? '执行中' : '交互中'}
+                      </Badge>
+                      {proj.sources.map((src) => (
+                        <Badge key={src} variant="secondary" className="text-xs">{src}</Badge>
+                      ))}
+                    </div>
                   </div>
                   {proj.path ? (
-                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{proj.path}</p>
+                    <p className="break-all font-mono text-xs text-muted-foreground">{proj.path}</p>
                   ) : null}
                   {proj.taskSummaries.length > 0 ? (
-                    <div className="mt-2 grid gap-1">
+                    <div className="grid gap-1">
                       {proj.taskSummaries.map((summary) => (
                         <p key={summary} className="rounded bg-background/80 px-2.5 py-1.5 text-xs text-foreground">
                           执行内容：{summary}
@@ -205,7 +217,7 @@ export function StatusPage() {
                     </div>
                   ) : null}
                   {proj.conversationIds.length > 0 ? (
-                    <div className="mt-2 grid gap-1.5">
+                    <div className="grid gap-1.5">
                       {proj.conversationIds.map((convId) => (
                         <div key={convId} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background/70 px-2.5 py-1.5">
                           <span className="break-all font-mono text-xs text-muted-foreground">会话：{convId}</span>
@@ -231,62 +243,78 @@ export function StatusPage() {
                       ))}
                     </div>
                   ) : null}
+                  {projProcs.length > 0 ? (
+                    <div className="grid gap-1 border-t pt-2 font-mono text-xs">
+                      {projProcs.map((proc) => (
+                        <div key={proc.pid} className="grid gap-1">
+                          <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                            <Badge variant="outline" className="font-mono text-[11px]">PID {proc.pid}</Badge>
+                            <span className="font-sans text-foreground">{MODE_LABEL[proc.mode] || proc.mode}</span>
+                            <span>时长 {proc.elapsed}</span>
+                            {proc.tty && proc.tty !== '??' ? <span>tty:{proc.tty}</span> : null}
+                          </div>
+                          <details className="text-[11px] text-muted-foreground/80">
+                            <summary className="cursor-pointer select-none font-sans">查看完整命令</summary>
+                            <p className="mt-1 break-all">{proc.command}</p>
+                          </details>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-              </div>
-            ))
+              )
+            })
           ) : (
             <p className="rounded-md bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
               当前空闲：没有检测到正在操作项目的 agy CLI 会话。
             </p>
           )}
-        </CardContent>
-      </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">本机 agy 进程（{cliStatus?.processes.length ?? 0}）</CardTitle>
-          <CardDescription>包括后台 --print 执行、终端 TUI、Agy Hub 与共享 Server 进程。</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-2">
-          {cliStatus && cliStatus.processes.length > 0 ? (
-            cliStatus.processes.map((proc) => (
-              <div key={proc.pid} className="grid gap-1 rounded-md border bg-muted/20 px-3 py-2 font-mono text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" className="font-mono text-[11px]">PID {proc.pid}</Badge>
-                    {proc.suspended ? (
-                      <Badge variant="destructive" className="font-sans text-[11px]">
-                        {proc.processState.startsWith('Z') ? `僵尸 (${proc.processState})` : `已暂停 (${proc.processState})`}
-                      </Badge>
-                    ) : null}
-                    <span className="font-sans font-medium">{MODE_LABEL[proc.mode] || proc.mode}</span>
-                    <span className="text-muted-foreground">运行时长 {proc.elapsed}</span>
-                    {proc.conversationId ? <span className="text-muted-foreground">conv:{proc.conversationId}</span> : null}
-                  </div>
-                  {proc.conversationId ? (
-                    <Button asChild size="sm" variant="outline" className="h-7 px-2.5 font-sans text-xs">
-                      <a href={buildHubOpenHref(proc.conversationId, proc.cwd)}>
-                        <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
-                        在 Agy Hub 打开
-                      </a>
-                    </Button>
-                  ) : null}
-                </div>
-                {proc.suspended ? (
-                  <p className="font-sans text-[11px] text-destructive">
-                    该进程处于系统暂停/僵尸态，未实际执行任务（不计入活跃项目）。
-                  </p>
-                ) : null}
-                {proc.taskSummary ? (
-                  <p className="font-sans text-xs text-foreground">任务：{proc.taskSummary}</p>
-                ) : null}
-                {proc.cwd ? <p className="break-all text-muted-foreground">cwd: {proc.cwd}</p> : null}
-                <p className="break-all text-[11px] text-muted-foreground/80">{proc.command}</p>
+          {otherProcesses.length > 0 ? (
+            <div className="grid gap-2 border-t pt-3">
+              <div className="text-xs font-medium text-muted-foreground">
+                后台驻留 / 异常进程（{otherProcesses.length}）
               </div>
-            ))
-          ) : (
-            <p className="text-sm text-muted-foreground">当前没有运行中的本机 agy 进程。</p>
-          )}
+              {otherProcesses.map((proc) => (
+                <div key={proc.pid} className="grid gap-1 rounded-md border bg-muted/20 px-3 py-2 font-mono text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="font-mono text-[11px]">PID {proc.pid}</Badge>
+                      {proc.suspended ? (
+                        <Badge variant="destructive" className="font-sans text-[11px]">
+                          {proc.processState.startsWith('Z') ? `僵尸 (${proc.processState})` : `已暂停 (${proc.processState})`}
+                        </Badge>
+                      ) : null}
+                      <span className="font-sans font-medium">{MODE_LABEL[proc.mode] || proc.mode}</span>
+                      <span className="text-muted-foreground">时长 {proc.elapsed}</span>
+                      {proc.conversationId ? <span className="text-muted-foreground">conv:{proc.conversationId}</span> : null}
+                    </div>
+                    {proc.conversationId ? (
+                      <Button asChild size="sm" variant="outline" className="h-7 px-2.5 font-sans text-xs">
+                        <a href={buildHubOpenHref(proc.conversationId, proc.cwd)}>
+                          <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+                          在 Agy Hub 打开
+                        </a>
+                      </Button>
+                    ) : null}
+                  </div>
+                  {proc.suspended ? (
+                    <p className="font-sans text-[11px] text-destructive">
+                      该进程处于系统暂停/僵尸态，未实际执行任务（不计入活跃项目）。
+                    </p>
+                  ) : null}
+                  {proc.taskSummary ? (
+                    <p className="font-sans text-xs text-foreground">任务：{proc.taskSummary}</p>
+                  ) : null}
+                  {proc.cwd ? <p className="break-all text-muted-foreground">cwd: {proc.cwd}</p> : null}
+                  <details className="text-[11px] text-muted-foreground/80">
+                    <summary className="cursor-pointer select-none font-sans">查看完整命令</summary>
+                    <p className="mt-1 break-all">{proc.command}</p>
+                  </details>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>

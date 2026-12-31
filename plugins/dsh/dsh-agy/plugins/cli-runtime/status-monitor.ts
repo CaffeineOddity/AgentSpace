@@ -169,18 +169,28 @@ function hasFlag(tokens: readonly string[], names: readonly string[]): boolean {
   return false
 }
 
-function classifyAgyMode(tokens: readonly string[]): AgyProcessMode {
+function hasControllingTty(tty: string): boolean {
+  const t = tty.trim()
+  return t !== '' && t !== '?' && t !== '??'
+}
+
+function classifyAgyMode(tokens: readonly string[], tty: string): AgyProcessMode {
   if (hasFlag(tokens, ['--hub'])) return 'hub'
   if (hasFlag(tokens, ['--print', '-p', '--prompt'])) return 'print'
   for (let i = 1; i < tokens.length; i += 1) {
     const tok = tokens[i]!
-    if (tok.startsWith('-')) continue
+    if (tok.startsWith('-')) {
+      // agy 后台 language server / daemon 常见带 --server* / --language-server 等参数
+      if (/^--(?:language-)?server(?:=|-|$)/i.test(tok)) return 'server'
+      continue
+    }
     if (tok === 'server') return 'server'
     if (tok === 'agentview') return 'tui'
     if (NON_INTERACTIVE_SUBCOMMANDS.has(tok)) return 'other'
     break
   }
-  return 'tui'
+  // 没有控制终端（tty=??）的裸后台 agy 进程不是交互式终端 TUI，归类为后台 server 驻留
+  return hasControllingTty(tty) ? 'tui' : 'server'
 }
 
 function isSuspendedProcessState(processState: string): boolean {
@@ -229,25 +239,26 @@ export function extractPrintTaskSummary(command: string): string | undefined {
   return cleaned.length > 160 ? `${cleaned.slice(0, 160)}…` : cleaned
 }
 
-/** 解析 `ps -eo pid=,stat=,etime=,command=` 中属于 `agy` 的进程行（忽略 `agy server status` 探测自身）。 */
+/** 解析 `ps -eo pid=,stat=,tty=,etime=,command=` 中属于 `agy` 的进程行（忽略 `agy server status` 探测自身）。 */
 export function parseAgyProcessesFromPs(stdout: string): AgyProcessInfo[] {
   const out: AgyProcessInfo[] = []
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (line === '') continue
-    const m = line.match(/^(\d+)\s+(\S+)\s+(\S+)\s+(.+)$/)
+    const m = line.match(/^(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)$/)
     if (m === null) continue
     const pid = Number.parseInt(m[1]!, 10)
     const processState = m[2]!
-    const elapsed = m[3]!
-    const command = m[4]!.trim()
+    const tty = m[3]!
+    const elapsed = m[4]!
+    const command = m[5]!.trim()
     if (!Number.isFinite(pid) || pid <= 0 || command === '') continue
     const tokens = tokenizeCommand(command)
     const bin = tokens[0] ?? ''
     if (basename(bin) !== 'agy') continue
     // 跳过 `agy server status` 探针本身
     if (tokens.includes('server') && tokens.includes('status')) continue
-    const mode = classifyAgyMode(tokens)
+    const mode = classifyAgyMode(tokens, tty)
     const suspended = isSuspendedProcessState(processState)
     const projectFlag = readFlagValue(tokens, ['--project'])
     const conversationId = readFlagValue(tokens, ['--conversation', '--resume', '-r'])
@@ -256,6 +267,7 @@ export function parseAgyProcessesFromPs(stdout: string): AgyProcessInfo[] {
       pid,
       mode,
       processState,
+      tty,
       suspended,
       cwd: '',
       projectName: projectFlag ?? '',
@@ -356,6 +368,7 @@ export function summarizeCliStatus(
     source: string,
     conversationId: string | undefined,
     taskSummary: string | undefined,
+    pid: number | undefined,
   ): void => {
     const key = path !== '' ? path : (name !== '' ? `project:${name}` : 'unknown')
     const displayName = name !== '' ? name : (path !== '' ? basename(path) || path : '未知项目')
@@ -368,6 +381,7 @@ export function summarizeCliStatus(
         sources: [source],
         conversationIds: conversationId !== undefined ? [conversationId] : [],
         taskSummaries: taskSummary !== undefined ? [taskSummary] : [],
+        pids: pid !== undefined && pid > 0 ? [pid] : [],
       })
       return
     }
@@ -379,17 +393,20 @@ export function summarizeCliStatus(
     if (taskSummary !== undefined && !existing.taskSummaries.includes(taskSummary)) {
       existing.taskSummaries.push(taskSummary)
     }
+    if (pid !== undefined && pid > 0 && !existing.pids.includes(pid)) {
+      existing.pids.push(pid)
+    }
   }
 
   for (const entry of agentBotActive) {
-    upsert(entry.cwd, entry.projectName, 'busy', `agent-bot (${entry.agentName})`, entry.conversationId, undefined)
+    upsert(entry.cwd, entry.projectName, 'busy', `agent-bot (${entry.agentName})`, entry.conversationId, undefined, entry.pid)
   }
   for (const proc of processes) {
     if (proc.suspended) continue
     if (proc.mode === 'print') {
-      upsert(proc.cwd, proc.projectName, 'busy', 'agy --print', proc.conversationId, proc.taskSummary)
+      upsert(proc.cwd, proc.projectName, 'busy', 'agy --print', proc.conversationId, proc.taskSummary, proc.pid)
     } else if (proc.mode === 'tui') {
-      upsert(proc.cwd, proc.projectName, 'interactive', 'agy 终端 TUI', proc.conversationId, undefined)
+      upsert(proc.cwd, proc.projectName, 'interactive', 'agy 终端 TUI', proc.conversationId, undefined, proc.pid)
     }
   }
 
@@ -428,7 +445,7 @@ export class AgyCliStatusMonitor implements AgyCliStatusMonitorPort {
     const binary = this.deps.resolveBinary()
     const [serverRes, psRes] = await Promise.all([
       this.deps.runner.run(binary, ['server', 'status'], 3000),
-      this.deps.runner.run('ps', ['-eo', 'pid=,stat=,etime=,command='], 3000),
+      this.deps.runner.run('ps', ['-eo', 'pid=,stat=,tty=,etime=,command='], 3000),
     ])
 
     const server = parseServerStatus(serverRes)

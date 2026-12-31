@@ -17,9 +17,9 @@
   - `idle`：其余情况（仅有后台 `agy server`、`agy --hub` 驻留，或仅剩已暂停 `T` / 僵尸 `Z` 进程时均视为空闲）。
 - `binary`: 解析到的 `agy` 可执行文件路径（查找顺序：`env:DSH_AGY_BIN` → `~/.local/bin/agy` → `PATH` 中 `agy`）。
 - `server`: `{ state: 'running' | 'inactive' | 'unavailable', activeTurns: number, raw: string }`。
-- `processes`: 本机 `agy` 进程列表，每项包含 `pid`、`mode`（`'print' | 'tui' | 'hub' | 'server' | 'other'`）、`processState`（`ps` `stat` 状态码，如 `S`/`R`/`T`/`Z`）、`suspended`（`T` 暂停或 `Z` 僵尸时为 `true`）、`cwd`、`projectName`、`projectFlag?`、`conversationId?`、`taskSummary?`（`--print` 命令行提取的任务内容摘要）、`elapsed`、`command`。
+- `processes`: 本机 `agy` 进程列表，每项包含 `pid`、`mode`（`'print' | 'tui' | 'hub' | 'server' | 'other'`）、`processState`（`ps` `stat` 状态码，如 `S`/`R`/`T`/`Z`）、`tty`（控制终端，如 `ttys001` 或 `??`）、`suspended`（`T` 暂停或 `Z` 僵尸时为 `true`）、`cwd`、`projectName`、`projectFlag?`、`conversationId?`、`taskSummary?`（`--print` 命令行提取的任务内容摘要）、`elapsed`、`command`。无控制终端（`tty` 为 `??`/`?`）且非 `--print`/`--hub` 的后台驻留进程（如 `agy --print` 派生出的 language server）归类为 `server`，不误判为交互式 `tui`。
 - `agentBotActive`: 从 `${AGENT_BOT_CONFIG_DIR || ~/.dsh/storages/agentbot}/agy-active.json` 读取并校验 PID 仍存活的活跃回合列表，每项包含 `sessionId`、`agentName`、`cwd`、`projectName`、`conversationId?`、`startedAt`、`pid`。
-- `activeProjects`: 按项目目录去重汇总的活跃项目摘要（`path`、`name`、`state: 'busy' | 'interactive'`、`sources: string[]`、`conversationIds: string[]`、`taskSummaries: string[]`）；已暂停（`T`）与僵尸（`Z`）进程不计入活跃项目。
+- `activeProjects`: 按项目目录去重汇总的活跃项目摘要（`path`、`name`、`state: 'busy' | 'interactive'`、`sources: string[]`、`conversationIds: string[]`、`taskSummaries: string[]`、`pids: number[]`）；已暂停（`T`）、僵尸（`Z`）及后台驻留 `server`/`hub` 进程不计入活跃项目。
 - `checkedAt`: ISO-8601 时间戳。
 
 ### Agy Hub 状态（`AgyHubStatus`）
@@ -58,7 +58,7 @@
 1. `AgyCliStatusMonitor` 在不同组合（忙态 `--print` / `agent-bot` 活跃 / `server activeTurns > 0` / 仅 TUI 交互 / 完全空闲）下均输出准确 `overallState` 与 `activeProjects`。
 2. `AgyHubManager` 能正确解析 `agy --hub` 输出 URL、检测 `X-Frame-Options` / `CSP frame-ancestors` 嵌入性、处理重复启动/端口非法/子进程异常退出与 `dispose()` 清理。
 3. `/agy/api/cli-status`、`/agy/api/hub/status`、`/agy/api/hub/start`、`/agy/api/hub/stop` 全路由通过单测。
-4. 管理台新增 `/agy/status` 独立侧栏页（「实时状态」）自动轮询展示 `agy` CLI 运行态、活跃项目与进程明细（不展示在 `/agy` 概览页），并对每个会话 ID 提供「在 Agy Hub 打开」深链（`/agy/hub?conversation=<id>&cwd=<path>&autoStart=1`）与「复制命令」；`/agy/hub` 支持按深链自动启动并在页内嵌入 `agy --hub`。
+4. 管理台新增 `/agy/status` 独立侧栏页（「实时状态」）自动轮询展示 `agy` CLI 运行态，并将活跃项目与对应进程合并在同一卡片内展示（后台驻留与异常进程紧凑归档在卡片底部，不展示在 `/agy` 概览页），并对每个会话 ID 提供「在 Agy Hub 打开」深链（`/agy/hub?conversation=<id>&cwd=<path>&autoStart=1`）与「复制命令」；`/agy/hub` 支持按深链自动启动并在页内嵌入 `agy --hub`。
 5. `dsh-agy` 的 `typecheck`、`test`、`build` 与 `dsh-agent-bot` 相关测试全部通过。
 
 ## 已知边界与不做项
