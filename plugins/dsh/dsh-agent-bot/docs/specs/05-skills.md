@@ -33,7 +33,7 @@
 
 - 配置项：`skill_roots`（绝对路径数组）。技能仓不提供手填输入。标题「技能仓」与「添加目录」同一行，按钮在右侧。点「添加目录」：桌面（细指针且宽屏）走系统原生选文件夹弹窗（RPC `pickDirectory`，Host 侧 `osascript`/`zenity`/`kdialog`，取消返回 null）；触控或窄屏走页内列表浏览（RPC `listDirectories` 一层一层列子目录，「选择此目录」）。空路径浏览从家目录起。选中后追加进 `skill_roots`（`saveSkillRoots`）。不依赖 DSH `ctx.directoryPicker`（web profile 常钉成 browse，且独立配置站接不到 Remote）。
 - 扫描目录用列表：title = 路径末段目录名，subtitle = 完整路径。每行右侧文字按钮「扫描」「删除」。删除即从数组移除。没有目录时列表空态。
-- 「扫描」（该行）：只扫这一条已配置的根（RPC `scanSkills` payload `{ root }`，须在 `skill_roots` 内）。递归找含技能说明文件的目录，合并进 `skills-map.json`：换掉该根下旧条目，其它根已扫到的技能保留。该根有 `.agentbot/linkmap.json` 则当场套用该根分组。完成后提示「扫描到 N 个技能，M 个分组」。提示里的「未知」是该根 linkmap 里的名字在扫描产物对不上（目录没扫到，或 id/末段都不唯一匹配）。
+- 「扫描」（该行）：只扫这一条已配置的根（RPC `scanSkills` payload `{ root }`，须在 `skill_roots` 内）。递归找含技能说明文件的目录，合并进 `skills-map.json`：换掉该根下旧条目，仅保留其它仍在 `skill_roots` 内的根已扫到的技能（已从 `skill_roots` 移除的旧根条目一并清理）。该根有 `.agentbot/linkmap.json` 则当场套用该根分组。完成后提示「扫描到 N 个技能，M 个分组」。提示里的「未知」是该根 linkmap 里的名字在扫描产物对不上（目录没扫到，或 id/末段都不唯一匹配）。
 - 无 `root` 的 `scanSkills` 仍扫全部 `skill_roots`（测试 / 排障）。配置站技能仓不提供整表「整理扫描」。文件名大小写不敏感（`SKILL.md` / `skill.md` 都算；同一目录两者都在时优先 `SKILL.md`）。目录名作默认 id；说明文件标题作展示名，没有则用目录名。合并后按 id 排序。
 - 写出 `skills-map.json`：
 

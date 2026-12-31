@@ -61,6 +61,7 @@ export function scanSkills(root: string): ScanSkillsResult {
     const resolvedRoots = uniqueSkillRoots(configured.map((raw) => expandHomePath(raw)))
     return finishScan(scanRoots(resolvedRoots), resolvedRoots, resolvedRoots)
   }
+  const resolvedConfigured = uniqueSkillRoots(configured.map((raw) => expandHomePath(raw)))
   const target = matchConfiguredRoot(configured, trimmed)
   const scanned = scanRoots([target])
   const prev = loadSkillsMap()
@@ -68,6 +69,8 @@ export function scanSkills(root: string): ScanSkillsResult {
   const merged: SkillsMapEntry[] = []
   for (const skill of prev.skills) {
     if (pathIsUnderRoot(skill.path, target)) continue
+    // 已从 skill_roots 移除的旧根条目不再保留，避免目录迁址/改名后单根扫描误报冲突
+    if (!resolvedConfigured.some((r) => pathIsUnderRoot(skill.path, r))) continue
     registerSkillId(ids, skill.id, skill.path)
     merged.push(skill)
   }
@@ -75,7 +78,11 @@ export function scanSkills(root: string): ScanSkillsResult {
     registerSkillId(ids, skill.id, skill.path)
     merged.push(skill)
   }
-  const mapRoots = uniqueSkillRoots([...prev.roots.filter((r) => resolve(r) !== target), target])
+  const activeRoots = new Set(resolvedConfigured)
+  const mapRoots = uniqueSkillRoots([
+    ...prev.roots.map((r) => resolve(r)).filter((r) => r !== target && activeRoots.has(r)),
+    target,
+  ])
   return finishScan(merged, mapRoots, [target])
 }
 

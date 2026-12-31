@@ -187,6 +187,21 @@ describe('scanSkills', () => {
     expect(again.skills.map((s) => s.id)).toEqual(['extra', 'git-skill', 'team/icafe'])
     expect(() => scanSkills(join(configDir, 'gone'))).toThrow(/不在 skill_roots 内/)
   })
+
+  it('旧扫描根从 skill_roots 移除后，单根扫描自动清理旧根残留不报 id 冲突', () => {
+    const oldRoot = join(configDir, 'old-skills')
+    const newRoot = join(configDir, 'new-skills')
+    writeSkill(join(oldRoot, 'a11y-debugging'), '# Old\n\n旧目录')
+    writeSkill(join(newRoot, 'a11y-debugging'), '# New\n\n新目录')
+    saveConfig(emptyCfg({ skill_roots: [oldRoot] }))
+    scanSkills(oldRoot)
+    // 迁移目录后仅保留新根，单根扫描新根应清理 oldRoot 残留而非报 skill id 冲突
+    saveConfig(emptyCfg({ skill_roots: [newRoot] }))
+    const map = scanSkills(newRoot)
+    expect(map.roots).toEqual([newRoot])
+    expect(map.skills.map((s) => s.id)).toEqual(['a11y-debugging'])
+    expect(map.skills[0]?.path).toBe(join(newRoot, 'a11y-debugging'))
+  })
 })
 
 describe('saveSkillRoots', () => {
