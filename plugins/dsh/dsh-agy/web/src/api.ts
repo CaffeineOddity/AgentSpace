@@ -96,10 +96,13 @@ export interface AgyConfigPatch {
 export interface AgyProcessItem {
   pid: number
   mode: 'print' | 'tui' | 'hub' | 'server' | 'other'
+  processState: string
+  suspended: boolean
   cwd: string
   projectName: string
   projectFlag?: string
   conversationId?: string
+  taskSummary?: string
   elapsed: string
   command: string
 }
@@ -120,6 +123,7 @@ export interface AgyActiveProjectItem {
   state: 'busy' | 'interactive'
   sources: string[]
   conversationIds: string[]
+  taskSummaries: string[]
 }
 
 export interface AgyHubStatusPayload {

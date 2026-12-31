@@ -17,10 +17,13 @@ export interface AgyServerStatusInfo {
 export interface AgyProcessInfo {
   pid: number
   mode: AgyProcessMode
+  processState: string
+  suspended: boolean
   cwd: string
   projectName: string
   projectFlag?: string
   conversationId?: string
+  taskSummary?: string
   elapsed: string
   command: string
 }
@@ -41,6 +44,7 @@ export interface AgyActiveProjectSummary {
   state: 'busy' | 'interactive'
   sources: string[]
   conversationIds: string[]
+  taskSummaries: string[]
 }
 
 export interface AgyCliStatusSnapshot {

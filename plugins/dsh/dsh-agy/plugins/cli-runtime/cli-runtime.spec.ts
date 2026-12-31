@@ -34,22 +34,29 @@ test('parseServerStatus / parseAgyProcessesFromPs / parseLsofCwdOutput 解析准
   )
 
   const psOut = [
-    '  101 00:12 /Users/me/.local/bin/agy --print "检查代码" --output-format json --conversation conv-11',
-    '  102 05:30 agy --project AgentSpace',
-    '  103 10:00 agy --hub --hub-port 4400',
-    '  104 00:01 agy server status',
-    '  105 02:00 node some-other-app.js',
+    '  101 S 00:12 /Users/me/.local/bin/agy --print "检查代码" --output-format json --conversation conv-11',
+    '  102 S+ 05:30 agy --project AgentSpace',
+    '  103 S 10:00 agy --hub --hub-port 4400',
+    '  104 R 00:01 agy server status',
+    '  105 S 02:00 node some-other-app.js',
+    '  106 T 01-13:15:29 /Users/me/.local/bin/agy --print 用户[ou_1]: 帮我改脚本 --output-format json --conversation conv-stopped',
   ].join('\n')
   const procs = parseAgyProcessesFromPs(psOut)
-  assert.equal(procs.length, 3)
+  assert.equal(procs.length, 4)
   assert.equal(procs[0]?.pid, 101)
   assert.equal(procs[0]?.mode, 'print')
+  assert.equal(procs[0]?.suspended, false)
+  assert.equal(procs[0]?.taskSummary, '检查代码')
   assert.equal(procs[0]?.conversationId, 'conv-11')
   assert.equal(procs[1]?.pid, 102)
   assert.equal(procs[1]?.mode, 'tui')
   assert.equal(procs[1]?.projectFlag, 'AgentSpace')
   assert.equal(procs[2]?.pid, 103)
   assert.equal(procs[2]?.mode, 'hub')
+  assert.equal(procs[3]?.pid, 106)
+  assert.equal(procs[3]?.processState, 'T')
+  assert.equal(procs[3]?.suspended, true)
+  assert.equal(procs[3]?.taskSummary, '用户[ou_1]: 帮我改脚本')
 
   const cwds = parseLsofCwdOutput('p101\nfcwd\nn/tmp/proj-a\np102\nfcwd\nn/tmp/proj-b\n')
   assert.equal(cwds.get(101), '/tmp/proj-a')
@@ -91,13 +98,13 @@ test('AgyCliStatusMonitor 正确汇总 busy / interactive / idle 与活跃项目
         }
         if (bin === 'ps') {
           return {
-            stdout: '  201 00:05 agy --print "fix" --conversation conv-a\n  202 01:00 agy\n',
+            stdout: '  201 S 00:05 agy --print "fix" --conversation conv-a\n  202 S+ 01:00 agy\n  203 T 01-07:00:00 agy --print "已挂起任务" --conversation conv-stale\n',
             stderr: '',
             exitCode: 0,
           }
         }
         if (bin === 'lsof') {
-          return { stdout: 'p201\nfcwd\nn/tmp/proj-a\np202\nfcwd\nn/tmp/proj-b\n', stderr: '', exitCode: 0 }
+          return { stdout: 'p201\nfcwd\nn/tmp/proj-a\np202\nfcwd\nn/tmp/proj-b\np203\nfcwd\nn/tmp/proj-stale\n', stderr: '', exitCode: 0 }
         }
         return { stdout: '', stderr: '', exitCode: 1 }
       },
@@ -118,16 +125,17 @@ test('AgyCliStatusMonitor 正确汇总 busy / interactive / idle 与活跃项目
     assert.equal(snapBusy.activeProjects[0]?.name, 'proj-a')
     assert.equal(snapBusy.activeProjects[0]?.state, 'busy')
     assert.deepEqual(snapBusy.activeProjects[0]?.conversationIds, ['conv-a'])
+    assert.deepEqual(snapBusy.activeProjects[0]?.taskSummaries, ['fix'])
     assert.equal(snapBusy.activeProjects[1]?.name, 'proj-b')
     assert.equal(snapBusy.activeProjects[1]?.state, 'interactive')
 
-    // 只有后台 hub 和 server、无活跃回合时应判定为 idle
+    // 只有后台 hub、server 或已暂停 T 状态进程、无活跃回合时应判定为 idle
     const idleMonitor = new AgyCliStatusMonitor({
       runner: {
         async run(bin) {
           if (bin === 'agy') return { stdout: 'Status: running\nActive turns: 0\n', stderr: '', exitCode: 0 }
-          if (bin === 'ps') return { stdout: '  301 10:00 agy --hub --hub-port 4400\n  302 20:00 agy server run\n', stderr: '', exitCode: 0 }
-          return { stdout: 'p301\nfcwd\nn/tmp\n', stderr: '', exitCode: 0 }
+          if (bin === 'ps') return { stdout: '  301 S 10:00 agy --hub --hub-port 4400\n  302 S 20:00 agy server run\n  303 T 01-13:00:00 agy --print "卡死进程"\n', stderr: '', exitCode: 0 }
+          return { stdout: 'p301\nfcwd\nn/tmp\np303\nfcwd\nn/tmp/ceo\n', stderr: '', exitCode: 0 }
         },
       },
       resolveBinary: () => 'agy',

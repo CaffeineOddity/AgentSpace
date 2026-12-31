@@ -195,6 +195,15 @@ export function StatusPage() {
                   {proj.path ? (
                     <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{proj.path}</p>
                   ) : null}
+                  {proj.taskSummaries.length > 0 ? (
+                    <div className="mt-2 grid gap-1">
+                      {proj.taskSummaries.map((summary) => (
+                        <p key={summary} className="rounded bg-background/80 px-2.5 py-1.5 text-xs text-foreground">
+                          执行内容：{summary}
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
                   {proj.conversationIds.length > 0 ? (
                     <div className="mt-2 grid gap-1.5">
                       {proj.conversationIds.map((convId) => (
@@ -245,6 +254,11 @@ export function StatusPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="font-mono text-[11px]">PID {proc.pid}</Badge>
+                    {proc.suspended ? (
+                      <Badge variant="destructive" className="font-sans text-[11px]">
+                        {proc.processState.startsWith('Z') ? `僵尸 (${proc.processState})` : `已暂停 (${proc.processState})`}
+                      </Badge>
+                    ) : null}
                     <span className="font-sans font-medium">{MODE_LABEL[proc.mode] || proc.mode}</span>
                     <span className="text-muted-foreground">运行时长 {proc.elapsed}</span>
                     {proc.conversationId ? <span className="text-muted-foreground">conv:{proc.conversationId}</span> : null}
@@ -258,6 +272,14 @@ export function StatusPage() {
                     </Button>
                   ) : null}
                 </div>
+                {proc.suspended ? (
+                  <p className="font-sans text-[11px] text-destructive">
+                    该进程处于系统暂停/僵尸态，未实际执行任务（不计入活跃项目）。
+                  </p>
+                ) : null}
+                {proc.taskSummary ? (
+                  <p className="font-sans text-xs text-foreground">任务：{proc.taskSummary}</p>
+                ) : null}
                 {proc.cwd ? <p className="break-all text-muted-foreground">cwd: {proc.cwd}</p> : null}
                 <p className="break-all text-[11px] text-muted-foreground/80">{proc.command}</p>
               </div>

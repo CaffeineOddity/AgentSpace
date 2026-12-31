@@ -12,14 +12,14 @@
 ### 运行态快照（`AgyCliStatusSnapshot`）
 
 - `overallState`: `'busy' | 'interactive' | 'idle'`
-  - `busy`：`agy server` 存在活跃回合，或存在 `print` 模式 `agy` 进程，或存在 `dsh-agent-bot` 活跃 `agy` 回合；
-  - `interactive`：无上述忙态，但存在运行中的交互式 TUI `agy` 进程；
-  - `idle`：其余情况（仅有后台 `agy server` 或 `agy --hub` 驻留也视为空闲）。
+  - `busy`：`agy server` 存在活跃回合，或存在**未挂起**的 `print` 模式 `agy` 进程，或存在 `dsh-agent-bot` 活跃 `agy` 回合；
+  - `interactive`：无上述忙态，但存在**未挂起**的交互式 TUI `agy` 进程；
+  - `idle`：其余情况（仅有后台 `agy server`、`agy --hub` 驻留，或仅剩已暂停 `T` / 僵尸 `Z` 进程时均视为空闲）。
 - `binary`: 解析到的 `agy` 可执行文件路径（查找顺序：`env:DSH_AGY_BIN` → `~/.local/bin/agy` → `PATH` 中 `agy`）。
 - `server`: `{ state: 'running' | 'inactive' | 'unavailable', activeTurns: number, raw: string }`。
-- `processes`: 本机运行中的 `agy` 进程列表，每项包含 `pid`、`mode`（`'print' | 'tui' | 'hub' | 'server' | 'other'`）、`cwd`、`projectName`、`projectFlag?`、`conversationId?`、`elapsed`、`command`。
+- `processes`: 本机 `agy` 进程列表，每项包含 `pid`、`mode`（`'print' | 'tui' | 'hub' | 'server' | 'other'`）、`processState`（`ps` `stat` 状态码，如 `S`/`R`/`T`/`Z`）、`suspended`（`T` 暂停或 `Z` 僵尸时为 `true`）、`cwd`、`projectName`、`projectFlag?`、`conversationId?`、`taskSummary?`（`--print` 命令行提取的任务内容摘要）、`elapsed`、`command`。
 - `agentBotActive`: 从 `${AGENT_BOT_CONFIG_DIR || ~/.dsh/storages/agentbot}/agy-active.json` 读取并校验 PID 仍存活的活跃回合列表，每项包含 `sessionId`、`agentName`、`cwd`、`projectName`、`conversationId?`、`startedAt`、`pid`。
-- `activeProjects`: 按项目目录去重汇总的活跃项目摘要（`path`、`name`、`state: 'busy' | 'interactive'`、`sources: string[]`、`conversationIds: string[]`）。
+- `activeProjects`: 按项目目录去重汇总的活跃项目摘要（`path`、`name`、`state: 'busy' | 'interactive'`、`sources: string[]`、`conversationIds: string[]`、`taskSummaries: string[]`）；已暂停（`T`）与僵尸（`Z`）进程不计入活跃项目。
 - `checkedAt`: ISO-8601 时间戳。
 
 ### Agy Hub 状态（`AgyHubStatus`）
